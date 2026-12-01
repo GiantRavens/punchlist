@@ -489,7 +489,8 @@ func TestACommitClosesATicketOnce(t *testing.T) {
 	before := strings.TrimSpace(cs.git("alice", "rev-parse", "HEAD~1"))
 	cs.pin("alice", "todo", "2")
 	cs.commitAll("alice", "reopen two")
-	cs.git("alice", "-c", "user.name=someone else", "rebase", "-q", "--force-rebase", "HEAD~3")
+	later() // a replayed commit differs from the original only by its committer time
+	cs.git("alice", "rebase", "-q", "--force-rebase", "HEAD~3")
 	if after := strings.TrimSpace(cs.git("alice", "rev-parse", "HEAD~2")); after == before {
 		t.Fatal("the fixture should have given the closer a new hash")
 	}

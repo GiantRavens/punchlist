@@ -60,7 +60,10 @@ var (
 	entryStamp   = regexp.MustCompile(`^- (\d{4}-\d{2}-\d{2}T[0-9:.]+(?:Z|[+-]\d{2}:\d{2})): `)
 	checkboxLine = regexp.MustCompile(`^- \[([ xX])\] (.*)$`)
 	// mergeClashLine is how an overruled field is recorded. Doctor reads it.
-	mergeClashLine = regexp.MustCompile(`: Merge: (state|priority|due|title) (.+?) (?:\(set by [^)]*\) )?overruled by (.+?) \[by merge\]$`)
+	mergeClashLine = regexp.MustCompile(`: Merge: (state|priority|due|title|assignee) (.+?) (?:\(set by [^)]*\) )?overruled by (.+?) \[by merge\]$`)
+	// mergeBothClaimed records two claims made apart by what reads as the
+	// same person: two agents on one machine have one name between them.
+	mergeBothClaimed = regexp.MustCompile(`: Merge: both sides claimed this ticket as (.+?) \[by merge\]$`)
 	// mergeConfirmNote is what `pin resolve --confirm` writes.
 	mergeConfirmNote = "Merge clash confirmed"
 )
@@ -697,6 +700,39 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 	if !pick("priority", fmt.Sprint(base.Priority), fmt.Sprint(first.Priority), fmt.Sprint(second.Priority), "priority ") {
 		merged.Priority = second.Priority
 	}
+	if !pick("assignee", base.Assignee, first.Assignee, second.Assignee, "assigned to", "assignee cleared") {
+		merged.Assignee = second.Assignee
+	}
+	// Two claims made apart under one name (two agent worktrees on one
+	// machine are both agent:claude@host) leave the field equal on both
+	// sides, so no value was overruled. The log still shows it: each side
+	// added a claim of its own.
+	if first.Assignee != "" && first.Assignee == second.Assignee && first.Assignee != base.Assignee {
+		// a claim counts for a side only if the other side does not hold the
+		// very same log line (it reached both by a cherry-pick or an
+		// earlier merge): that is one claim, seen twice
+		held := func(t *task.Task) map[string]bool {
+			m := map[string]bool{}
+			for k := range baseLog {
+				m[k] = true
+			}
+			for _, e := range logEntriesOf(t) {
+				m[e.text] = true
+			}
+			return m
+		}
+		fAt, fClaimed := newClaim(first, held(second))
+		sAt, sClaimed := newClaim(second, held(first))
+		if fClaimed && sClaimed && !fAt.Equal(sAt) {
+			at := fAt
+			if sAt.After(at) {
+				at = sAt
+			}
+			line := fmt.Sprintf("- %s: Merge: both sides claimed this ticket as %s [by merge]", at.UTC().Format(time.RFC3339), first.Assignee)
+			clashEntries = append(clashEntries, listEntry{text: line, at: at.UTC().Truncate(time.Second)})
+			res.Overruled = append(res.Overruled, "assignee: both sides claimed it as "+first.Assignee)
+		}
+	}
 	if !pick("due", stampOf(base.Due), stampOf(first.Due), stampOf(second.Due), "due date", "added due date", "removed due date") {
 		merged.Due = second.Due
 	}
@@ -933,10 +969,40 @@ func hasConflictMarkers(text string) bool {
 	return false
 }
 
-// unconfirmedDoneClash returns the newest overruled-state log line that
-// involves DONE and has no confirmation after it, or "".
-func unconfirmedDoneClash(body string) string {
-	open := ""
+// newClaim reports whether a side holds a claim ("Assigned to") that is not
+// among the known log lines, and when it was made.
+func newClaim(side *task.Task, known map[string]bool) (time.Time, bool) {
+	var at time.Time
+	found := false
+	for _, e := range logEntriesOf(side) {
+		line := strings.SplitN(e.text, "\n", 2)[0]
+		if !known[e.text] && strings.Contains(line, ": Assigned to ") {
+			at, found = e.at, true
+		}
+	}
+	return at, found
+}
+
+// openClashes returns what a merge settled that a person has not yet
+// acknowledged: a state clash that involved DONE, and a clash of claims (two
+// people each took the ticket, or one took it and the other cleared it).
+// Each is "" when there is none.
+//
+// A confirmation acknowledges a clash it names and that came before it. Being
+// later in the log is not enough: a merge can bring in a clash stamped
+// earlier than a confirmation someone already made of another one. Naming it
+// is not enough either: the same two people can clash again afterwards.
+func openClashes(body string) (done, claim string) {
+	type confirm struct {
+		line string
+		at   time.Time
+	}
+	var confirms []confirm
+	type clash struct {
+		kind, what string
+		at         time.Time
+	}
+	var clashes []clash
 	for _, s := range splitBody(body) {
 		if s.heading != "## Log" {
 			continue
@@ -944,16 +1010,52 @@ func unconfirmedDoneClash(body string) string {
 		_, entries := splitEntries(s.text, false)
 		for _, e := range entries {
 			line := strings.SplitN(e.text, "\n", 2)[0]
-			if m := mergeClashLine.FindStringSubmatch(line); m != nil && m[1] == "state" {
-				if strings.EqualFold(m[2], "DONE") || strings.EqualFold(m[3], "DONE") {
-					open = fmt.Sprintf("%s overruled by %s", m[2], m[3])
+			switch {
+			case strings.Contains(line, ": "+mergeConfirmNote):
+				confirms = append(confirms, confirm{line, e.at})
+			case mergeBothClaimed.MatchString(line):
+				m := mergeBothClaimed.FindStringSubmatch(line)
+				clashes = append(clashes, clash{"claim", "both sides claimed it as " + m[1], e.at})
+			default:
+				m := mergeClashLine.FindStringSubmatch(line)
+				if m == nil {
+					continue
 				}
-				continue
-			}
-			if strings.Contains(line, ": "+mergeConfirmNote) {
-				open = ""
+				what := fmt.Sprintf("%s overruled by %s", m[2], m[3])
+				switch {
+				case m[1] == "state" && (strings.EqualFold(m[2], "DONE") || strings.EqualFold(m[3], "DONE")):
+					clashes = append(clashes, clash{"done", what, e.at})
+				case m[1] == "assignee" && m[2] != "none":
+					// someone's claim did not stand: another person's did,
+					// or the ticket was unassigned
+					clashes = append(clashes, clash{"claim", what, e.at})
+				}
 			}
 		}
 	}
-	return open
+	for _, c := range clashes {
+		confirmed := false
+		for _, cf := range confirms {
+			// it names this clash, and was made after it: the same two
+			// people clashing again later is a new clash
+			if strings.Contains(cf.line, "("+c.what+")") && !cf.at.Before(c.at) {
+				confirmed = true
+			}
+		}
+		if confirmed {
+			continue
+		}
+		if c.kind == "done" {
+			done = c.what
+		} else {
+			claim = c.what
+		}
+	}
+	return done, claim
+}
+
+// unconfirmedDoneClash is the DONE half of openClashes.
+func unconfirmedDoneClash(body string) string {
+	done, _ := openClashes(body)
+	return done
 }

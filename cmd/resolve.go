@@ -311,16 +311,27 @@ func runConfirmClash(args []string) {
 			if err != nil {
 				return err
 			}
-			clash := unconfirmedDoneClash(t.Body)
-			if clash == "" {
-				fmt.Printf("Task %d has no merged state waiting to be confirmed.\n", id)
+			doneClash, claimClash := openClashes(t.Body)
+			if doneClash == "" && claimClash == "" {
+				fmt.Printf("Task %d has nothing a merge settled waiting to be confirmed.\n", id)
 				continue
 			}
-			addLog(t, fmt.Sprintf("%s: state stays %s (%s)", mergeConfirmNote, t.State, clash))
+			var parts []string
+			if doneClash != "" {
+				parts = append(parts, fmt.Sprintf("state stays %s (%s)", t.State, doneClash))
+			}
+			if claimClash != "" {
+				who := t.Assignee
+				if who == "" {
+					who = "nobody"
+				}
+				parts = append(parts, fmt.Sprintf("assignee stays %s (%s)", who, claimClash))
+			}
+			addLog(t, mergeConfirmNote+": "+strings.Join(parts, "; "))
 			if err := t.Write(path); err != nil {
 				return err
 			}
-			fmt.Printf("Task %d: confirmed, state stays %s.\n", id, t.State)
+			fmt.Printf("Task %d: confirmed, %s.\n", id, strings.Join(parts, "; "))
 		}
 		return nil
 	})

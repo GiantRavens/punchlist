@@ -93,6 +93,7 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newMergeFileCmd())
 	cmd.AddCommand(newResolveCmd())
 	cmd.AddCommand(newTrailersCmd())
+	cmd.AddCommand(newAssignCmd())
 	cmd.AddCommand(newLogCmd())
 	cmd.AddCommand(newCloseMergedCmd())
 	cmd.AddCommand(newDeferCmd())

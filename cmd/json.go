@@ -22,6 +22,8 @@ type taskListView struct {
 	Title        string     `json:"title"`
 	State        task.State `json:"state"`
 	Priority     int        `json:"priority,omitempty"`
+	Assignee     string     `json:"assignee,omitempty"`
+	LegacyID     int        `json:"legacy_id,omitempty"`
 	Due          *time.Time `json:"due,omitempty"`
 	Tags         []string   `json:"tags,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
@@ -70,6 +72,8 @@ func marshalTaskList(tasks []*task.Task) error {
 			Title:         t.Title,
 			State:         t.State,
 			Priority:      t.Priority,
+			Assignee:      t.Assignee,
+			LegacyID:      t.LegacyID,
 			Due:           t.Due,
 			Tags:          t.Tags,
 			CreatedAt:     t.CreatedAt,

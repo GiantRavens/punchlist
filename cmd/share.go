@@ -159,6 +159,8 @@ func newShareCmd() *cobra.Command {
 			"`pin share ID --dry-run` prints the whole text that would leave, flagged lines marked.\n\n" +
 			"`pin share --init` prepares a scope for sharing: every existing ticket moves to tasks/private/,\n" +
 			"the ignore lines are written, and nothing is shared until you name it. Use --dry-run to see the plan.\n\n" +
+			"A shared ticket carries its log and its assignee, which name people as they appear here\n" +
+			"(you@host). Set PIN_ACTOR to choose the name and keep a hostname out of a shared ticket.\n\n" +
 			"pin never stages, commits or pushes. Sharing cannot be undone once a ticket is pushed.",
 		Run: func(cmd *cobra.Command, args []string) {
 			root, err := punchlistRoot()

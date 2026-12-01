@@ -499,6 +499,9 @@ func applyStateChange(m model, newState task.State) (model, tea.Cmd) {
 			previous := fresh.State
 			changeState(fresh, newState)
 			addLog(fresh, fmt.Sprintf("State changed from %s to %s", previous, newState))
+			if newState == task.StateBegun {
+				claimTask(fresh)
+			}
 		}); err != nil {
 			m.err = err
 		}

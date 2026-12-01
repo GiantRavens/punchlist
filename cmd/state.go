@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"punchlist/task"
 	"strconv"
@@ -482,6 +483,11 @@ func updateTaskStateSingle(id int, newState task.State) error {
 	if oldState != newState {
 		changeState(t, newState)
 		addLog(t, fmt.Sprintf("State changed from %s to %s", oldState, newState))
+	}
+	if newState == task.StateBegun {
+		if was := claimTask(t); was != "" {
+			fmt.Fprintf(os.Stderr, "Note: task %d was assigned to %s and is now assigned to %s. A claim is advisory: check with them.\n", id, was, t.Assignee)
+		}
 	}
 
 	if err := t.Write(taskPath); err != nil {
