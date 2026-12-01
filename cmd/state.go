@@ -70,6 +70,23 @@ func findTaskFile(id int) (string, error) {
 	}
 
 	if isLocal {
+		// A numbered file that holds the very key this number is indexed to
+		// is the same task, part way through its migration to a key name
+		// (pin #59): the index is seeded before the files are renamed. So is
+		// one with no key whose number and creation time derive that key: a
+		// migrated task put back to its old form by git.
+		indexed := scopeIndex(filepath.Dir(tasksPath)).byNum[id]
+		others := matches[:0:0]
+		for _, m := range matches {
+			if sameLegacyTask(m, indexed) {
+				if localErr != nil || localPath == "" {
+					localPath, localErr = m, nil
+				}
+				continue
+			}
+			others = append(others, m)
+		}
+		matches = others
 		if len(matches) > 0 {
 			// A numbered file arrived (from a branch older than this scope's
 			// switch to local numbers) holding a number this checkout had

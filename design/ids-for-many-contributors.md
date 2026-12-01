@@ -249,6 +249,16 @@ old commits, logs and memory still answers. `pin keys --apply`, run per scope, a
 rewrites `depends_on` to keys, and seeds the local index from the legacy numbers. A scope that never
 turns sharing on keeps its flat `tasks/` folder and sees no change beyond the key.
 
+As built (pin #59): the dry run is `pin keys --plan`, since bare `pin keys` already reports the scope's
+state. The key of an existing task is derived from its number and creation time, not drawn, and the
+migration writes no log line and no timestamp. So the same scope migrated on two branches or two
+machines comes out byte for byte the same, and the merge is clean; random keys would have produced a
+rename conflict on every task. `--keys-only` is the half step for version skew: keys and `legacy_id`
+in place, file names and `id:` untouched. When two migrated tasks claim one legacy number the older
+keeps it. "The default-branch task keeps it" was the first rule and did not survive review: which
+claimant is on the default branch changes when a merge is pushed, and a rule must give every checkout
+the same answer at every moment.
+
 ## Risks to settle in the build
 
 - **Version skew.** Found while building pin #56: pin 1.3.10 reads a keyed scope cleanly but drops
@@ -290,9 +300,13 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
 5. pin #66: refuse to share a ticket that holds a credential (scan at `pin share` and in the guard).
    Built: `cmd/secrets.go`; override `pin share ID --allow-flagged`, kept as `scan_allow` fingerprints.
 
+6. pin #59: `pin keys --plan` / `--apply`, with `legacy_id`. Built: `cmd/migrate.go`. Two phases
+   (`--keys-only` stops after the first, which older pins still read); keys for old tasks are
+   derived, so independent migrations converge. Run per scope, `pin doctor` clean after each, once
+   notebook#326 has closed for that scope.
+
 Still to build:
 
-6. pin #59: `pin keys --apply` with `legacy_id`, scope by scope, `pin doctor` clean after each.
 7. pin #60: the structural merge (driver and `pin resolve`). pin #62: the trailer hook, `Closes-Pin`.
 8. pin #61: assignee and claims. pin #67: private notes on a shared ticket.
 9. Awareness: `pin events --since` (pin #23) and `pin next` (pin #22), then pin #63: the PROPOSED

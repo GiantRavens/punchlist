@@ -60,7 +60,11 @@ type Task struct {
 	ID int `yaml:"id,omitempty" json:"id"`
 	// Key is the task's shared identity: immutable, minted at birth, and the
 	// name other contributors use (pin #56). The integer ID is a local handle.
-	Key          string     `yaml:"key,omitempty" json:"key,omitempty"`
+	Key string `yaml:"key,omitempty" json:"key,omitempty"`
+	// LegacyID is the shared number this task had before its scope moved to
+	// keys (pin #59). It is committed, so every checkout seeds its local
+	// number from it and "pin 93" in old commits and notes still answers.
+	LegacyID     int        `yaml:"legacy_id,omitempty" json:"legacy_id,omitempty"`
 	Title        string     `yaml:"title" json:"title"`
 	State        State      `yaml:"state" json:"state"`
 	Priority     int        `yaml:"priority,omitempty" json:"priority,omitempty"`
@@ -94,6 +98,10 @@ type Task struct {
 	// 1.3.10 and earlier dropped unknown fields on every mutation, which is
 	// why key minting is gated per scope (config keys: true).
 	Extra map[string]interface{} `yaml:",inline" json:"-"`
+	// ParsedLeniently marks a task whose frontmatter is not valid YAML and
+	// was read by the line-based fallback, which cannot see block lists or
+	// nested values. A rewrite of such a task drops them.
+	ParsedLeniently bool `yaml:"-" json:"-"`
 }
 
 // frontmatterSeparator defines yaml delimiters
@@ -155,6 +163,7 @@ func Parse(filePath string) (*Task, error) {
 				return nil, fmt.Errorf("failed to unmarshal frontmatter: %w", err)
 			}
 			task = *fallbackTask
+			task.ParsedLeniently = true
 		}
 	}
 
@@ -210,6 +219,12 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			}
 		case "key":
 			task.Key = trimOuterQuotes(value)
+		case "legacy_id":
+			if n, err := strconv.Atoi(value); err == nil {
+				task.LegacyID = n
+			}
+		case "scan_allow":
+			task.ScanAllow = parseInlineList(value)
 		case "priority":
 			if priority, err := strconv.Atoi(value); err == nil {
 				task.Priority = priority
@@ -464,7 +479,7 @@ func (t *Task) Write(filePath string) error {
 // parser must not copy one into Extra, where it would be written twice.
 func knownFrontmatterKey(key string) bool {
 	switch key {
-	case "id", "key", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
+	case "id", "key", "legacy_id", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
 		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}

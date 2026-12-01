@@ -14,10 +14,21 @@ import (
 // it rewrites a task, so the scope's owner decides when every writer is new
 // enough.
 func newKeysCmd() *cobra.Command {
+	var plan, apply, keysOnly bool
 	cmd := &cobra.Command{
 		Use:   "keys",
-		Short: "Show whether new tasks in this scope are born with a key",
-		Args:  cobra.NoArgs,
+		Short: "Show whether new tasks in this scope are born with a key, or migrate existing tasks to keys",
+		Long: "With no flag, shows the scope's key and numbering state.\n\n" +
+			"`pin keys --plan` prints what migrating the scope's existing tasks would do and changes nothing.\n" +
+			"`pin keys --apply` does exactly that: every numbered task gains a key and keeps its number as\n" +
+			"legacy_id, its file is renamed <key>-<slug>.md, dependencies move to keys, and this checkout's\n" +
+			"number index is seeded from the old numbers, so `pin show 93` still answers here and in every\n" +
+			"other checkout. It can be run again at any time: a second run changes nothing, and an\n" +
+			"interrupted one is finished.\n\n" +
+			"`--keys-only` (with --plan or --apply) stops before the renames: tasks gain key and legacy_id and\n" +
+			"keep their file names, which a pin older than 1.4.0 still lists. Do the full migration once every\n" +
+			"host that writes the scope runs 1.4.0 or later: an older pin strips fields it does not know.",
+		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			root, err := punchlistRoot()
 			if err != nil {
@@ -25,6 +36,20 @@ func newKeysCmd() *cobra.Command {
 					return
 				}
 				failf("Error locating scope: %v\n", err)
+				return
+			}
+			if plan && apply {
+				failf("--plan and --apply cannot both be given\n")
+				return
+			}
+			if keysOnly && !plan && !apply {
+				failf("--keys-only goes with --plan or --apply\n")
+				return
+			}
+			if plan || apply {
+				if err := runKeyMigration(root, apply, keysOnly); err != nil {
+					failf("Error: %v\n", err)
+				}
 				return
 			}
 			tasksPath := filepath.Join(root, "tasks")
@@ -39,7 +64,9 @@ func newKeysCmd() *cobra.Command {
 			state := "off"
 			if keysEnabled(root) {
 				state = "on"
-				if at := keysBeganAt(root); !at.IsZero() {
+				if at := keysBeganAt(root); at.Equal(migratedKeysSince) {
+					state += " (migrated scope: every task has a key)"
+				} else if !at.IsZero() {
 					state += " since " + at.Format("2006-01-02")
 				}
 			}
@@ -50,11 +77,23 @@ func newKeysCmd() *cobra.Command {
 				fmt.Println("Numbers: shared (new tasks are named NNN-slug.md from one counter)")
 			}
 			fmt.Printf("Tasks with a key: %d of %d\n", keyed, total)
+			numbered := 0
+			for _, f := range listTaskFiles(root) {
+				if leadingTaskID(filepath.Base(f)) > 0 {
+					numbered++
+				}
+			}
+			if numbered > 0 {
+				fmt.Printf("Tasks still named by number: %d (see what migrating them would do with `pin keys --plan`)\n", numbered)
+			}
 			if !keysEnabled(root) {
 				fmt.Println("Turn on with `pin keys on` once every host that writes this scope runs pin 1.4.0 or later.")
 			}
 		},
 	}
+	cmd.Flags().BoolVar(&plan, "plan", false, "print what migrating existing tasks to keys would do; change nothing")
+	cmd.Flags().BoolVar(&apply, "apply", false, "migrate existing tasks to keys, keeping each number as legacy_id")
+	cmd.Flags().BoolVar(&keysOnly, "keys-only", false, "with --plan or --apply: add key and legacy_id but do not rename files")
 	cmd.AddCommand(newKeysSwitchCmd("on", true), newKeysSwitchCmd("off", false), newKeysLocalCmd())
 	return cmd
 }

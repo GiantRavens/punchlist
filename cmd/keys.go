@@ -3,6 +3,7 @@ package cmd
 import (
 	"bufio"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -40,6 +41,7 @@ type keyedTask struct {
 	ID      int // the shared number in the file; 0 for a task named by key
 	Path    string
 	Created string // created_at as written, for ordering new arrivals
+	Legacy  int    // legacy_id: the shared number it had before migration
 }
 
 // isKeyShaped reports whether token could be a key or a prefix of one. It
@@ -120,7 +122,7 @@ func scanKeys(dir string) []keyedTask {
 			return nil
 		}
 		if key, id, created, ok := readIdentity(path); ok && key != "" {
-			out = append(out, keyedTask{Key: key, ID: id, Path: path, Created: created})
+			out = append(out, keyedTask{Key: key, ID: id, Path: path, Created: created, Legacy: readLegacyID(path)})
 		}
 		return nil
 	})
@@ -159,6 +161,83 @@ func readIdentity(path string) (key string, id int, created string, ok bool) {
 		}
 	}
 	return key, id, created, hasID || key != ""
+}
+
+// readLegacyID pulls legacy_id out of a task file's frontmatter, 0 if none.
+func readLegacyID(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	if !sc.Scan() || sc.Text() != "---" {
+		return 0
+	}
+	for sc.Scan() {
+		line := sc.Text()
+		if line == "---" {
+			break
+		}
+		if v, found := strings.CutPrefix(line, "legacy_id:"); found {
+			n, _ := strconv.Atoi(strings.TrimSpace(v))
+			return n
+		}
+	}
+	return 0
+}
+
+// legacyKey derives the key of a task that existed before its scope had
+// keys (pin #59). It is a function of the task's number and creation time,
+// not a random draw, so two checkouts that migrate the same scope apart
+// (two branches, two machines) give every task the same key and the same
+// file name, and their work merges. salt is raised only when the key is
+// already taken.
+//
+// created is created_at as written in the file, reduced to an instant so
+// that respelling it changes nothing (Z for +00:00, a T for a space). A
+// timestamp with no zone is taken as UTC here, whatever zone the machine is
+// in: a key must not depend on where it was derived, and UTC is what an
+// older pin makes of such a value when it rewrites the file, so the key
+// comes back the same after that too. Text that is no timestamp at all is
+// used as it stands.
+func legacyKey(id int, created string, salt int) string {
+	stamp := strings.Trim(strings.TrimSpace(created), `"'`)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02 15:04:05.999999999", "2006-01-02"} {
+		if t, err := time.Parse(layout, stamp); err == nil {
+			stamp = strconv.FormatInt(t.UTC().UnixNano(), 10)
+			break
+		}
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("pin-legacy\x00%d\x00%s\x00%d", id, stamp, salt)))
+	out := make([]byte, keyLength)
+	out[0] = keyAlphabet[int(sum[0])%keyLetters]
+	for i := 1; i < keyLength; i++ {
+		out[i] = keyAlphabet[int(sum[i])%len(keyAlphabet)]
+	}
+	return string(out)
+}
+
+// sameLegacyTask reports whether the numbered file at path is the task that
+// key names: it holds that key, or it holds none and the key is the one its
+// number and creation time derive. The second case is a migrated task whose
+// file went back to its old name and content (a `git checkout` of a commit
+// from before the migration) while this checkout's index kept the number.
+func sameLegacyTask(path, key string) bool {
+	own, id, created, ok := readIdentity(path)
+	if !ok || key == "" {
+		return false
+	}
+	if own != "" {
+		return own == key
+	}
+	for salt := 0; salt < 4; salt++ {
+		if legacyKey(id, created, salt) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // keyScanCache holds one scan of the scope's keys for the life of a command.
