@@ -321,11 +321,15 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
 10. pin #67: private notes on a shared ticket. Built: `cmd/private_notes.go`; the notes file is
     `tasks/private/notes/<key>.notes`.
 
+11. pin #68: the credential scan at write time. Built: `cmd/secret_guard.go`.
+
+12. Awareness. Built: `pin events` (pin #23, `cmd/events.go`), by the clock with `--since` and by what
+    a pull brought with `--rev`.
+
 Still to build:
 
-9. Awareness: `pin events --since` (pin #23) and `pin next` (pin #22), then pin #63: the PROPOSED
-   triage state and the `from:` link.
-10. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then
+13. pin #63: the PROPOSED triage state and the `from:` link.
+14. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then
     the Issues bridge.
 
 Outside this repo: notebook#326, the direct readers of task files, before any notebook scope opts in.
