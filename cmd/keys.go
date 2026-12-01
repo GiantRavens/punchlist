@@ -415,8 +415,10 @@ func sanitizeActor(s string) string {
 	var b strings.Builder
 	for _, r := range s {
 		switch {
-		case r == ']' || r == '[' || r == ' ' || r == '\t' || r == '\n' || r == '\r':
+		case r == ']' || r == '[' || r == '(' || r == ')' || r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			b.WriteRune('-')
+		case r < 0x20 || r == 0x7f:
+			// a control character (an escape sequence) has no place in a name
 		default:
 			b.WriteRune(r)
 		}

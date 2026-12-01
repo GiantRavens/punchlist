@@ -301,6 +301,9 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	}
 	newTask.Body = body
 	addLog(newTask, "Created task")
+	if newTask.State == task.StateBegun {
+		claimTask(newTask) // born in progress: whoever made it is on it
+	}
 
 	if err := newTask.Write(filePath); err != nil {
 		return nil, fmt.Errorf("error writing task file: %w", err)
