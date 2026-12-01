@@ -17,47 +17,73 @@ type AcceptanceItem struct {
 
 // taskListView is the compact JSON representation for ls and search output
 type taskListView struct {
-	ID           int                    `json:"id"`
-	Title        string                 `json:"title"`
-	State        task.State             `json:"state"`
-	Priority     int                    `json:"priority,omitempty"`
-	Due          *time.Time             `json:"due,omitempty"`
-	Tags         []string               `json:"tags,omitempty"`
-	CreatedAt    time.Time              `json:"created_at"`
-	UpdatedAt    time.Time              `json:"updated_at"`
-	StartedAt    *time.Time             `json:"started_at,omitempty"`
-	CompletedAt  *time.Time             `json:"completed_at,omitempty"`
-	ExternalRefs []string               `json:"external_refs,omitempty"`
-	DependsOn    []int                  `json:"depends_on,omitempty"`
-	Meta         map[string]interface{} `json:"meta,omitempty"`
-	Path         string                 `json:"path"`
+	ID           int        `json:"id"`
+	Key          string     `json:"key,omitempty"`
+	Title        string     `json:"title"`
+	State        task.State `json:"state"`
+	Priority     int        `json:"priority,omitempty"`
+	Due          *time.Time `json:"due,omitempty"`
+	Tags         []string   `json:"tags,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	CompletedAt  *time.Time `json:"completed_at,omitempty"`
+	ExternalRefs []string   `json:"external_refs,omitempty"`
+	DependsOn    []int      `json:"depends_on,omitempty"`
+	// DependsOnKeys are the dependencies written by key; depends_on above gives
+	// every dependency as a number in this checkout
+	DependsOnKeys []string               `json:"depends_on_keys,omitempty"`
+	Meta          map[string]interface{} `json:"meta,omitempty"`
+	Path          string                 `json:"path"`
+	// Visibility is "private" or "shared" in a sharing scope, absent elsewhere
+	Visibility string `json:"visibility,omitempty"`
 }
 
 // taskShowView is the enriched JSON representation for show output
 type taskShowView struct {
 	task.Task
 	Acceptance []AcceptanceItem `json:"acceptance,omitempty"`
+	Visibility string           `json:"visibility,omitempty"`
+}
+
+// scopeVisibility returns a lookup from task path to "private"/"shared" for
+// the current scope, or nil when the scope does not share.
+func scopeVisibility() func(path string) string {
+	root, err := punchlistRoot()
+	if err != nil {
+		return nil
+	}
+	if _, sharing := sharingScope(root); !sharing {
+		return nil
+	}
+	return func(path string) string { return visibilityOf(root, path) }
 }
 
 // marshalTaskList outputs a JSON array of tasks in compact format (no body)
 func marshalTaskList(tasks []*task.Task) error {
+	vis := scopeVisibility()
 	views := make([]taskListView, len(tasks))
 	for i, t := range tasks {
 		views[i] = taskListView{
-			ID:           t.ID,
-			Title:        t.Title,
-			State:        t.State,
-			Priority:     t.Priority,
-			Due:          t.Due,
-			Tags:         t.Tags,
-			CreatedAt:    t.CreatedAt,
-			UpdatedAt:    t.UpdatedAt,
-			StartedAt:    t.StartedAt,
-			CompletedAt:  t.CompletedAt,
-			ExternalRefs: t.ExternalRefs,
-			DependsOn:    t.DependsOn,
-			Meta:         t.Meta,
-			Path:         t.Path,
+			ID:            t.ID,
+			Key:           t.Key,
+			Title:         t.Title,
+			State:         t.State,
+			Priority:      t.Priority,
+			Due:           t.Due,
+			Tags:          t.Tags,
+			CreatedAt:     t.CreatedAt,
+			UpdatedAt:     t.UpdatedAt,
+			StartedAt:     t.StartedAt,
+			CompletedAt:   t.CompletedAt,
+			ExternalRefs:  t.ExternalRefs,
+			DependsOn:     t.DepNumbers,
+			DependsOnKeys: t.DependsOnKeys,
+			Meta:          t.Meta,
+			Path:          t.Path,
+		}
+		if vis != nil {
+			views[i].Visibility = vis(t.Path)
 		}
 	}
 	return writeJSON(views)
@@ -68,6 +94,9 @@ func marshalTaskShow(t *task.Task, acceptance []AcceptanceItem) error {
 	view := taskShowView{
 		Task:       *t,
 		Acceptance: acceptance,
+	}
+	if vis := scopeVisibility(); vis != nil {
+		view.Visibility = vis(t.Path)
 	}
 	return writeJSON(view)
 }

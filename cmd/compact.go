@@ -40,6 +40,9 @@ func newCompactCmd() *cobra.Command {
 
 // compact tasks to contiguous ids, updating filenames and frontmatter
 func compactTasks() error {
+	if root, err := punchlistRoot(); err == nil && indexInUse(root) {
+		return fmt.Errorf("this scope numbers tasks locally: a number is never reused and no other clone sees it, so there is nothing to compact")
+	}
 	tasksPath, err := tasksDir()
 	if err != nil {
 		return err
@@ -96,7 +99,9 @@ func compactTasks() error {
 		entry.task.UpdatedAt = now
 		entry.task.Body = appendCompactLog(entry.task.Body, entry.oldID, entry.newID, now)
 
-		newPath := compactTargetPath(tasksPath, entry.task, entry.suffix, entry.newID, idWidth)
+		// stay in the folder the ticket was in: writing every file flat into
+		// tasks/ moved private tickets (tasks/private) into the shared folder
+		newPath := compactTargetPath(filepath.Dir(entry.oldPath), entry.task, entry.suffix, entry.newID, idWidth)
 		if err := entry.task.Write(newPath); err != nil {
 			return fmt.Errorf("failed to write %s: %w", newPath, err)
 		}
@@ -132,7 +137,7 @@ func loadCompactEntries(tasksPath string) ([]compactEntry, error) {
 			return nil
 		}
 
-		t, err := task.Parse(path)
+		t, err := loadTask(path)
 		if err != nil {
 			return nil
 		}
@@ -161,12 +166,12 @@ func loadCompactEntries(tasksPath string) ([]compactEntry, error) {
 }
 
 // build a new path using configured width and existing suffix
-func compactTargetPath(tasksPath string, t *task.Task, suffix string, newID int, idWidth int) string {
+func compactTargetPath(dir string, t *task.Task, suffix string, newID int, idWidth int) string {
 	if suffix == "" {
 		suffix = slugify(t.Title)
 	}
 	filename := fmt.Sprintf("%0*d-%s.md", idWidth, newID, suffix)
-	return filepath.Join(tasksPath, filename)
+	return filepath.Join(dir, filename)
 }
 
 // derive a filename suffix from the existing filename or title

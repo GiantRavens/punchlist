@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"punchlist/config"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,7 +17,7 @@ func newEditCmd() *cobra.Command {
 		Short: "Open a task in your editor",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -31,6 +30,14 @@ func newEditCmd() *cobra.Command {
 				}
 				failf("Error finding task: %v\n", err)
 				return
+			}
+
+			// edit takes no lock, so the scope's min_pin is checked here
+			if root, rootErr := punchlistRoot(); rootErr == nil {
+				if err := checkMinPin(root); err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
 			}
 
 			editorCommand, editorArgs := resolveEditorCommand()

@@ -53,21 +53,43 @@ func ParseState(input string) (State, bool) {
 
 // task is the canonical in-memory representation
 type Task struct {
-	ID           int                    `yaml:"id" json:"id"`
-	Title        string                 `yaml:"title" json:"title"`
-	State        State                  `yaml:"state" json:"state"`
-	Priority     int                    `yaml:"priority,omitempty" json:"priority,omitempty"`
-	Due          *time.Time             `yaml:"due,omitempty" json:"due,omitempty"`
-	Tags         []string               `yaml:"tags,omitempty" json:"tags,omitempty"`
-	CreatedAt    time.Time              `yaml:"created_at" json:"created_at"`
-	UpdatedAt    time.Time              `yaml:"updated_at" json:"updated_at"`
-	StartedAt    *time.Time             `yaml:"started_at,omitempty" json:"started_at,omitempty"`
-	CompletedAt  *time.Time             `yaml:"completed_at,omitempty" json:"completed_at,omitempty"`
-	ExternalRefs []string               `yaml:"external_refs,omitempty" json:"external_refs,omitempty"`
-	DependsOn    []int                  `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`
-	Meta         map[string]interface{} `yaml:"meta,omitempty" json:"meta,omitempty"`
-	Path         string                 `yaml:"-" json:"path"`
-	Body         string                 `yaml:"-" json:"body,omitempty"`
+	// ID is the number people type. In a file named NNN-slug.md it is stored
+	// in the frontmatter and shared. In a file named <key>-slug.md it is not
+	// in the file at all: each checkout assigns its own (LocalNumber is then
+	// true) and Write leaves it out (pin #58).
+	ID int `yaml:"id,omitempty" json:"id"`
+	// Key is the task's shared identity: immutable, minted at birth, and the
+	// name other contributors use (pin #56). The integer ID is a local handle.
+	Key          string     `yaml:"key,omitempty" json:"key,omitempty"`
+	Title        string     `yaml:"title" json:"title"`
+	State        State      `yaml:"state" json:"state"`
+	Priority     int        `yaml:"priority,omitempty" json:"priority,omitempty"`
+	Due          *time.Time `yaml:"due,omitempty" json:"due,omitempty"`
+	Tags         []string   `yaml:"tags,omitempty" json:"tags,omitempty"`
+	CreatedAt    time.Time  `yaml:"created_at" json:"created_at"`
+	UpdatedAt    time.Time  `yaml:"updated_at" json:"updated_at"`
+	StartedAt    *time.Time `yaml:"started_at,omitempty" json:"started_at,omitempty"`
+	CompletedAt  *time.Time `yaml:"completed_at,omitempty" json:"completed_at,omitempty"`
+	ExternalRefs []string   `yaml:"external_refs,omitempty" json:"external_refs,omitempty"`
+	// DependsOn holds dependencies written as shared numbers (tasks that have
+	// one). DependsOnKeys holds dependencies written as keys. A reader wants
+	// DepNumbers: every dependency as a number in this checkout. Parse fills
+	// it from DependsOn; the CLI adds the key ones when it loads a task, with
+	// -1 standing for a key that names no task here.
+	DependsOn     []int    `yaml:"depends_on,omitempty" json:"-"`
+	DependsOnKeys []string `yaml:"depends_on_keys,omitempty" json:"depends_on_keys,omitempty"`
+	DepNumbers    []int    `yaml:"-" json:"depends_on,omitempty"`
+	// LocalNumber marks an ID that came from this checkout's index, not from
+	// the file. Write must not put it in the file.
+	LocalNumber bool                   `yaml:"-" json:"-"`
+	Meta        map[string]interface{} `yaml:"meta,omitempty" json:"meta,omitempty"`
+	Path        string                 `yaml:"-" json:"path"`
+	Body        string                 `yaml:"-" json:"body,omitempty"`
+	// Extra holds frontmatter fields this binary does not know. Write puts
+	// them back, so a newer pin's fields survive a rewrite by this one. pin
+	// 1.3.10 and earlier dropped unknown fields on every mutation, which is
+	// why key minting is gated per scope (config keys: true).
+	Extra map[string]interface{} `yaml:",inline" json:"-"`
 }
 
 // frontmatterSeparator defines yaml delimiters
@@ -134,6 +156,11 @@ func Parse(filePath string) (*Task, error) {
 
 	task.Path = filePath
 	task.Body = strings.TrimSpace(bodyContent.String())
+	task.DepNumbers = append([]int(nil), task.DependsOn...)
+	// A task named by key has no id line at all. That, not a zero, is what
+	// marks its number as the checkout's own: `id: 0` is a real (if odd)
+	// shared number and must be written back as it was.
+	task.LocalNumber = task.Key != "" && !hasTopLevelField(yamlContent.String(), "id")
 
 	return &task, nil
 }
@@ -177,6 +204,8 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 				task.State = State(trimmed)
 				hasState = true
 			}
+		case "key":
+			task.Key = trimOuterQuotes(value)
 		case "priority":
 			if priority, err := strconv.Atoi(value); err == nil {
 				task.Priority = priority
@@ -209,10 +238,24 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			task.ExternalRefs = parseInlineList(value)
 		case "depends_on":
 			task.DependsOn = parseInlineIntList(value)
+		case "depends_on_keys":
+			task.DependsOnKeys = parseInlineList(value)
+		default:
+			// A field this pin does not know. Keep it if it is a top-level
+			// scalar, so a rewrite through this fallback does not drop what
+			// a newer pin wrote. Nested values (meta, lists) are beyond this
+			// line-based reader, as they always were.
+			if rawLine == strings.TrimLeft(rawLine, " \t") && !knownFrontmatterKey(key) && !strings.HasPrefix(key, "-") {
+				if task.Extra == nil {
+					task.Extra = map[string]interface{}{}
+				}
+				task.Extra[key] = value
+			}
 		}
 	}
 
-	if !hasID || !hasTitle || !hasState || !hasCreated || !hasUpdated {
+	// a key-named task carries no id: its key is its identity
+	if (!hasID && task.Key == "") || !hasTitle || !hasState || !hasCreated || !hasUpdated {
 		return nil, fmt.Errorf("missing required frontmatter fields")
 	}
 
@@ -382,7 +425,17 @@ func (t *Task) Write(filePath string) error {
 	buf.WriteString(frontmatterSeparator + "\n")
 	encoder := yaml.NewEncoder(&buf)
 	encoder.SetIndent(2)
-	if err := encoder.Encode(t); err != nil {
+	onDisk := t
+	if t.LocalNumber {
+		// the number belongs to this checkout; the shared file never holds it
+		shadow := *t
+		shadow.ID = 0
+		onDisk = &shadow
+	} else if t.ID == 0 {
+		// omitempty would drop a shared number of zero; id is the first field
+		buf.WriteString("id: 0\n")
+	}
+	if err := encoder.Encode(onDisk); err != nil {
 		return fmt.Errorf("failed to encode frontmatter: %w", err)
 	}
 	buf.WriteString(frontmatterSeparator + "\n")
@@ -401,4 +454,26 @@ func (t *Task) Write(filePath string) error {
 		return fmt.Errorf("failed to write temp file: %w", err)
 	}
 	return os.Rename(tmpPath, filePath)
+}
+
+// knownFrontmatterKey reports a field the Task struct owns. The lenient
+// parser must not copy one into Extra, where it would be written twice.
+func knownFrontmatterKey(key string) bool {
+	switch key {
+	case "id", "key", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
+		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta":
+		return true
+	}
+	return false
+}
+
+// hasTopLevelField reports whether frontmatter has a line "name: ..." at the
+// left margin.
+func hasTopLevelField(frontmatter, name string) bool {
+	for _, line := range strings.Split(frontmatter, "\n") {
+		if strings.HasPrefix(line, name+":") {
+			return true
+		}
+	}
+	return false
 }

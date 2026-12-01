@@ -49,11 +49,27 @@ _LABELS = {
 }
 
 _FM_RE = re.compile(
-    r"^(id|title|state|priority|created_at|updated_at|started_at|completed_at):\s*(.*)$")
+    r"^(id|key|title|state|priority|created_at|updated_at|started_at|completed_at):\s*(.*)$")
 
 _cache: dict = {"ts": 0.0, "data": None}
 _contexts_cache: dict = {"ts": 0.0, "root": None, "data": None}
 CONTEXT_CACHE_SECONDS = 60
+
+
+def _local_numbers(tasks_dir: Path) -> dict:
+    """key -> this checkout's number, for a scope whose new tasks are named
+    <key>-<slug>.md and hold no id (pin 1.4.0 local numbers). pin owns
+    .punchlist/local/index; this only reads it. Empty for every other scope."""
+    out: dict = {}
+    try:
+        with open(tasks_dir.parent / ".punchlist" / "local" / "index") as f:
+            for ln in f:
+                parts = ln.split()
+                if len(parts) == 2 and parts[0].isdigit():
+                    out.setdefault(parts[1].lower(), parts[0])
+    except OSError:
+        pass
+    return out
 
 
 def _parse_task(p: Path) -> dict | None:
@@ -175,10 +191,17 @@ def _rebuild() -> dict:
         label, tasks_dir = ctx["label"], ctx["tasks"]
         todo = begun = stale = done7 = opened7 = 0
         top = None          # highest-priority open task (priority 1 best)
-        for p in tasks_dir.glob("*.md"):
+        numbers = _local_numbers(tasks_dir)
+        # rglob, as `pin ls` walks: subfolders hold tasks too (tasks/private
+        # in a sharing scope), and a top-level glob undercounted them
+        for p in tasks_dir.rglob("*.md"):
             t = _parse_task(p)
             if not t:
                 continue
+            if not t.get("id"):
+                # a task named by key: show this checkout's number, else the key
+                key = (t.get("key") or "").lower()
+                t["id"] = numbers.get(key) or key or "?"
             st = t["state"].upper()
             created = _ts(t.get("created_at"))
             updated = _ts(t.get("updated_at")) or created

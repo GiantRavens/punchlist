@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"punchlist/config"
@@ -91,6 +92,9 @@ func createTaskFromArgs(args []string) error {
 		fmt.Printf("Scope %s is closed to new tasks (accepting: false); walking up.\n", closed)
 	}
 
+	if err := checkMinPin(root); err != nil {
+		return err
+	}
 	return withProjectWriteLock(root, func() error {
 		if targetPath == "" && len(skipped) == 0 {
 			return createTaskFromArgsInDir(remaining, flags)
@@ -106,6 +110,18 @@ func createTaskFromArgsInDir(args []string, flags createFlags) error {
 	if err != nil {
 		return err
 	}
+	// "Created task N: path" is parsed all over: by the MCP server, the
+	// bridge, and scripts in other repos, most with a regex and at least one
+	// by taking the last line of stdout. So its shape never changes and it
+	// stays the last line; anything added goes above it.
+	if newTask.Key != "" {
+		fmt.Printf("Key: %s\n", newTask.Key)
+	}
+	if root, err := punchlistRoot(); err == nil {
+		if _, sharing := sharingScope(root); sharing {
+			fmt.Printf("Visibility: %s\n", visibilityOf(root, newTask.Path))
+		}
+	}
 	fmt.Printf("Created task %d: %s\n", newTask.ID, newTask.Path)
 	return nil
 }
@@ -117,6 +133,11 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("missing title")
 	}
+	// The caller holds the lock, so the disk cannot change under us from
+	// here: drop anything remembered from before the lock. A long-lived
+	// process (pin browse) otherwise numbers from an index another pin has
+	// since added to, and hands out a number that is taken.
+	resetKeyScanCache()
 
 	var (
 		state task.State
@@ -187,24 +208,90 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		id = floor
 	}
 
+	// where the ticket is born: tasks/, or tasks/private in a sharing scope
+	scopeRoot := filepath.Dir(tasksPath)
+	visibility, err := newTaskVisibility(scopeRoot, flags)
+	if err != nil {
+		return nil, err
+	}
+	targetDir := tasksPath
+	if visibility == visibilityPrivate {
+		targetDir = privateTasksDir(scopeRoot)
+		if err := os.MkdirAll(targetDir, 0755); err != nil {
+			return nil, fmt.Errorf("error creating private tasks directory: %w", err)
+		}
+	}
+
+	if visibility == visibilityShared {
+		if _, sharing := sharingScope(scopeRoot); sharing {
+			for _, dep := range opts.depends {
+				if depPath, err := findTaskFile(dep); err == nil && isPrivatePath(scopeRoot, depPath) {
+					return nil, fmt.Errorf("a shared ticket cannot depend on private ticket %d; create it with --private, or share %d first", dep, dep)
+				}
+			}
+		}
+	}
+
+	// identity: a key when the scope mints them, and with local numbers the
+	// key also names the file and the number comes from this checkout's index
+	localNumbers := localNumbersOn(scopeRoot)
+	key := ""
+	if localNumbers || keysEnabled(scopeRoot) {
+		key, err = mintKey(tasksPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if localNumbers {
+		id = nextLocalNumber(scopeRoot)
+	}
+
 	// build file path
 	slug := slugify(title)
 	idWidth := idWidthFromConfig(cfg)
 	filename := fmt.Sprintf("%0*d-%s.md", idWidth, id, slug)
-	filePath := filepath.Join(tasksPath, filename)
+	if localNumbers {
+		filename = fmt.Sprintf("%s-%s.md", key, slug)
+	}
+	filePath := filepath.Join(targetDir, filename)
+
+	// dependencies are written by key where the task depended on has one and
+	// this scope shares by key; a number typed here is this checkout's own
+	// and would mean nothing, or something else, in another clone
+	depNumbers, depKeys := opts.depends, []string(nil)
+	if localNumbers {
+		depNumbers = nil
+		for _, dep := range opts.depends {
+			depPath, findErr := findTaskFile(dep)
+			if findErr != nil {
+				return nil, fmt.Errorf("depends:%d: %w", dep, findErr)
+			}
+			depKey, depID, _, _ := readIdentity(depPath)
+			switch {
+			case depKey != "":
+				depKeys = append(depKeys, depKey)
+			case depID != 0:
+				depNumbers = append(depNumbers, depID) // an older task with a shared number and no key yet
+			}
+		}
+	}
 
 	// assemble the task object
 	newTask := &task.Task{
-		ID:        id,
-		Title:     title,
-		State:     state,
-		Priority:  opts.priority,
-		Tags:      opts.tags,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Due:       opts.due,
-		DependsOn: opts.depends,
-		Path:      filePath,
+		ID:            id,
+		Key:           key,
+		LocalNumber:   localNumbers,
+		Title:         title,
+		State:         state,
+		Priority:      opts.priority,
+		Tags:          opts.tags,
+		CreatedAt:     time.Now(),
+		UpdatedAt:     time.Now(),
+		Due:           opts.due,
+		DependsOn:     depNumbers,
+		DependsOnKeys: depKeys,
+		DepNumbers:    opts.depends,
+		Path:          filePath,
 	}
 	// a default h1 body; --ticket seeds the Problem/Approach/Acceptance scaffold,
 	// and the fill flags (--problem/--approach/--acceptance/--body-file) author it
@@ -217,6 +304,16 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 
 	if err := newTask.Write(filePath); err != nil {
 		return nil, fmt.Errorf("error writing task file: %w", err)
+	}
+
+	if localNumbers {
+		// the number is this checkout's: record it in the local index and
+		// leave config.yaml alone. A counter in a tracked file is the one
+		// thing every create touched, so it conflicted between clones.
+		if err := recordLocalNumber(scopeRoot, id, key); err != nil {
+			return nil, fmt.Errorf("error recording the local number: %w", err)
+		}
+		return newTask, nil
 	}
 
 	// advance past the id we actually used, not merely past the cached one —
@@ -238,19 +335,22 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 // it would collide the moment that file is restored or inspected.
 func maxOnDiskID(tasksPath string) int {
 	max := 0
+	// Subfolders count: by-id lookup walks them, and tasks/private holds
+	// tickets that share this scope's numbers (pin #57). A flat readdir here
+	// reissued an id that a subfolder already held.
 	scan := func(dir string) {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return // absent or unreadable: contributes no floor
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-				continue
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil // absent or unreadable: contributes no floor
 			}
-			if n := leadingTaskID(e.Name()); n > max {
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+				return nil
+			}
+			if n := leadingTaskID(d.Name()); n > max {
 				max = n
 			}
-		}
+			return nil
+		})
 	}
 	scan(tasksPath)
 	if trash, err := trashDir(); err == nil {
@@ -325,7 +425,11 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 		case "state":
 			opts.state = value
 		case "depends":
-			opts.depends = parseDependsList(value)
+			deps, depErr := parseDependsList(value)
+			if depErr != nil {
+				return opts, depErr
+			}
+			opts.depends = deps
 		default:
 			return opts, fmt.Errorf("unknown modifier: %s", key)
 		}
@@ -578,26 +682,33 @@ func dateAtNoon(now time.Time, addDays int) time.Time {
 }
 
 // parse comma-separated int lists like "1,2,3" or "{1,2,3}"
-func parseDependsList(value string) []int {
+func parseDependsList(value string) ([]int, error) {
 	trimmed := strings.TrimSpace(value)
 	trimmed = strings.TrimPrefix(trimmed, "{")
 	trimmed = strings.TrimSuffix(trimmed, "}")
 	if trimmed == "" {
-		return nil
+		return nil, nil
 	}
 	parts := strings.Split(trimmed, ",")
 	ids := make([]int, 0, len(parts))
 	for _, part := range parts {
-		id, err := strconv.Atoi(strings.TrimSpace(part))
-		if err != nil {
+		token := strings.TrimSpace(part)
+		if token == "" {
 			continue
+		}
+		// a number or a full key. An entry that is neither used to be
+		// dropped without a word, leaving a task with fewer dependencies
+		// than its author asked for.
+		id, err := resolveTaskRefExact(token)
+		if err != nil {
+			return nil, fmt.Errorf("depends: %w", err)
 		}
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
-	return ids
+	return ids, nil
 }
 
 var slugifyRegex = regexp.MustCompile("[^a-z0-9]+")

@@ -13,6 +13,8 @@ import (
 
 // build the root command and all subcommands
 func NewRootCmd() *cobra.Command {
+	// one key scan per command, never carried between commands
+	resetKeyScanCache()
 	// explain the tool up front in help output
 	longDesc := `Punchlist is a markdown-first task ticket system. Each task is a single markdown file
 with yaml frontmatter, kept in plain folders. The result is non-proprietary,
@@ -109,6 +111,10 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newProblemCmd())
 	cmd.AddCommand(newApproachCmd())
 	cmd.AddCommand(newDepsCmd())
+	cmd.AddCommand(newKeysCmd())
+	cmd.AddCommand(newShareCmd())
+	cmd.AddCommand(newPrivateCmd())
+	cmd.AddCommand(newHooksCmd())
 
 	// keep completion available but hidden from help
 	cmd.CompletionOptions.HiddenDefaultCmd = true

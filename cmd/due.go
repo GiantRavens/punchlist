@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"punchlist/task"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +17,7 @@ func newDueCmd() *cobra.Command {
 		Args:    cobra.MinimumNArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			// parse inputs
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -42,7 +40,7 @@ func newDueCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
