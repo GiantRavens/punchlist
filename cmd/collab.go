@@ -37,6 +37,14 @@ type collabSettings struct {
 	// for a newer one; 1.3.x cannot be made to check, which `pin doctor`
 	// covers after the fact (key_missing).
 	MinPin string `yaml:"min_pin,omitempty"`
+	// Triage is on when tickets from anyone but a maintainer are born
+	// PROPOSED (pin #63). TriageSince is when it was switched on: `pin doctor`
+	// judges only tickets made after it.
+	Triage      bool       `yaml:"triage,omitempty"`
+	TriageSince *time.Time `yaml:"triage_since,omitempty"`
+	// Maintainers are the actors who accept tickets: a bare name matches
+	// that person on any host.
+	Maintainers []string `yaml:"maintainers,omitempty"`
 	// Extra keeps settings a newer pin wrote, so this one puts them back.
 	Extra map[string]interface{} `yaml:",inline"`
 }
@@ -132,7 +140,7 @@ func loadCollab(root string) (collabSettings, error) {
 // is nothing left to say.
 func saveCollab(root string, c collabSettings) error {
 	path := collabPath(root)
-	if c.KeysSince == nil && !c.Sharing && !c.LocalNumbers && c.DefaultVisibility == "" && c.MinPin == "" && len(c.Extra) == 0 {
+	if c.KeysSince == nil && !c.Sharing && !c.LocalNumbers && c.DefaultVisibility == "" && c.MinPin == "" && !c.Triage && len(c.Maintainers) == 0 && len(c.Extra) == 0 {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

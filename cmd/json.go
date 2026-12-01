@@ -25,6 +25,7 @@ type taskListView struct {
 	Priority     int        `json:"priority,omitempty"`
 	Assignee     string     `json:"assignee,omitempty"`
 	LegacyID     int        `json:"legacy_id,omitempty"`
+	From         string     `json:"from,omitempty"`
 	Due          *time.Time `json:"due,omitempty"`
 	Tags         []string   `json:"tags,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
@@ -52,6 +53,9 @@ type taskShowView struct {
 	// PrivateNotes are the notes kept off the ticket (pin #67). They are
 	// this machine's; another clone's output does not have them.
 	PrivateNotes []string `json:"private_notes,omitempty"`
+	// Spawned are the tickets whose from: names this one, as numbers in
+	// this checkout (pin #63)
+	Spawned []int `json:"spawned,omitempty"`
 }
 
 // scopeVisibility returns a lookup from task path to "private"/"shared" for
@@ -89,6 +93,7 @@ func listViews(tasks []*task.Task) []taskListView {
 			Priority:      t.Priority,
 			Assignee:      t.Assignee,
 			LegacyID:      t.LegacyID,
+			From:          t.From,
 			Due:           t.Due,
 			Tags:          t.Tags,
 			CreatedAt:     t.CreatedAt,
@@ -119,6 +124,11 @@ func marshalTaskShow(t *task.Task, acceptance []AcceptanceItem) error {
 		view.Visibility = vis(t.Path)
 		if root, err := punchlistRoot(); err == nil {
 			view.PrivateNotes = readPrivateNotes(root, t.Key)
+		}
+	}
+	if root, err := punchlistRoot(); err == nil {
+		for _, s := range spawnedBy(scopeTickets(root), t) {
+			view.Spawned = append(view.Spawned, s.ID)
 		}
 	}
 	return writeJSON(view)

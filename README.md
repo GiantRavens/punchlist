@@ -170,6 +170,7 @@ States are fully configurable. Default states from `pin init`:
 | `BEGUN` | begun, started, inprogress | `s` |
 | `BLOCKED` | blocked, block | `b` |
 | `FOLLOWUP` | followup, confirm | `f` |
+| `PROPOSED` | proposed, propose | `p` |
 | `DEFER` | defer | `z` |
 | `NOTDO` | notdo | `x` |
 | `DONE` | done, complete, completed | `d` |
@@ -606,6 +607,23 @@ pin close-merged       # by hand: close what the last commits on the default bra
 After a pull, `pin events --rev ORIG_HEAD` lists what it brought: tickets created, finished, handed to you, or unblocked.
 
 With `pin hooks install`, a number in either trailer is rewritten to the ticket's key before the commit is recorded, and a number that names no ticket stops the commit. When a commit with `Closes-Pin` arrives on the default branch (a merge, a pull, a fast-forward, a commit made there), the ticket moves to DONE with the commit in its log. On any other branch nothing happens: a branch is a proposal. The ticket change is left in your working tree to commit. A ticket you reopen is not closed again by the same commit.
+
+**Triage.** In a shared repo a ticket from an outside contributor lands in the backlog the moment their pull request merges, and nothing marks it as not yet looked at. A scope that triages names its maintainers; a ticket made by anyone else is born PROPOSED and waits.
+
+```bash
+pin triage on alice bob     # start triaging; alice and bob accept tickets (default: you)
+pin triage                  # what is waiting, and who proposed it (--json)
+pin todo 31                 # accept: it joins the backlog
+pin notdo 31                # decline
+pin triage add carol        # also: rm NAME, off
+pin propose "maybe a dark mode"   # anyone can propose by hand, in any scope
+```
+
+A PROPOSED ticket is not in `pin ls --ready` and `pin next` never picks it, whatever its priority. In a sharing scope triage is about what travels: a private ticket is born as asked, and `pin share` is what proposes it. A maintainer is an actor name as on a log line: a bare name matches that person on any host, `name@host` exactly. The setting lives in `.punchlist/collab.yaml`, so it travels with the repo.
+
+Triage is advisory, like a claim, because pin cannot know who is typing. Anyone can move a PROPOSED ticket on; the log records who did, the command says so, and `pin doctor` lists an open ticket that no maintainer has touched (`triage_bypassed`) until one makes any logged change to it. PROPOSED is built in: a scope whose `config.yaml` lists its own states has it too, unless it already uses the name.
+
+**Where a ticket came from.** A ticket found while working another records it: `pin todo "the importer drops empty rows" from:12`. The link is stored as the other ticket's key (`from: k7f3qa`), or its number where the scope has no keys, and is never changed. `pin show` prints `From:` on the ticket and `Spawned:` on the one it came from, `pin deps` lists both with titles, and `--json` carries `from` (and `spawned` on `pin show`). A `from:` that names no ticket is refused.
 
 **Private notes on a shared ticket.** Sharing is all or nothing by location, so one sensitive detail would otherwise force a whole ticket private.
 
