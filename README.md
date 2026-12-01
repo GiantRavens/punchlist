@@ -497,11 +497,23 @@ pin share 12                 # move a ticket into tasks/, where git will pick it
 pin private 12               # move it back
 pin todo --private "..."     # or --shared, to override the scope's default (private)
 pin ls --shared              # what travels;  pin ls --private  for what stays
-pin hooks install            # pre-commit guard: refuses a commit that holds a private ticket
+pin share 12 --dry-run       # print the whole text that would leave, flagged lines marked
+pin hooks install            # commit and merge guard: refuses a private ticket or a credential
 pin doctor --staged          # the same check, for CI
 ```
 
 A shared ticket cannot depend on a private one. `pin share` moves the whole file, notes and log included, so read a ticket before you commit it. Sharing cannot be undone once pushed: `pin private` stops future changes leaving, but the history and every clone keep what was committed. The hook guards against accidents (it is per clone, and `--no-verify` skips it), and pin itself never stages, commits or pushes.
+
+**Credentials.** A credential does not belong in a ticket, private or shared: write where it lives (the vault path, the secret's name), not the value. Because `pin share` moves a ticket's whole history, pin checks what the ticket holds before it leaves. `pin share` refuses a ticket that holds a private key, a cloud or service token (AWS, GitHub, GitLab, Slack, Stripe, Google, npm, Hugging Face, Telegram, `sk-` keys), a JSON web token, a bearer token, or a password or secret in a URL. It names the ticket, the line and the kind, and never prints the text. `pin doctor --staged` runs the same patterns over the ticket content a commit or merge would carry, read from the index, and `pin doctor` reports `credential_in_shared_ticket`. A title makes the file name, so a credential in a title is in the path as well: pin then leaves the slug out of what it prints, and the ticket needs a new title and file name before it can be shared.
+
+If a flagged line is not a credential, `pin share ID --allow-flagged` shares that one ticket (or, for a ticket already shared, records the decision in place). The override is written to the ticket's log with who made it, and it covers only the text that was looked at: a credential added later is flagged again.
+
+The list is short and high-confidence on purpose. pin is not a general secret scanner; for wider coverage put one in `.git/hooks/pre-commit.local`, which the pin hook runs first (`pre-merge-commit.local` does the same for merges):
+
+```bash
+#!/bin/sh
+exec gitleaks protect --staged --redact
+```
 
 Log lines record who made each change (`[by you@host]`). Set `PIN_ACTOR` to choose the name, for example to keep a hostname out of a public repo.
 
