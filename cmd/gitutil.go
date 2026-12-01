@@ -9,8 +9,9 @@ import (
 )
 
 // git runs one git command in dir and returns its trimmed stdout. pin only
-// ever reads from git (and writes hook files); it never commits, stages,
-// pushes or changes git config on its own.
+// ever reads from git, except where a person asks it to set a clone up:
+// `pin hooks install` writes hook files and the merge driver's entry in the
+// clone's own config. It never commits, stages or pushes.
 func git(dir string, args ...string) (string, error) {
 	c := exec.Command("git", args...)
 	c.Dir = dir

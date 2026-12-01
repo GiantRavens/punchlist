@@ -516,6 +516,28 @@ pin doctor --staged          # the same check, for CI
 
 A shared ticket cannot depend on a private one. `pin share` moves the whole file, notes and log included, so read a ticket before you commit it. Sharing cannot be undone once pushed: `pin private` stops future changes leaving, but the history and every clone keep what was committed. The hook guards against accidents (it is per clone, and `--no-verify` skips it), and pin itself never stages, commits or pushes.
 
+**Two people, one ticket.** Every change to a ticket adds a log line and moves `updated_at`, so plain git conflicts whenever two branches touch the same ticket. pin merges a ticket by its parts instead:
+
+| Part | How it merges |
+|---|---|
+| Log, notes | every entry from both sides, in time order |
+| Acceptance items | matched by text; a tick from either side stands; new items from both are kept |
+| Tags, dependencies, refs | as sets: one side's add and the other's remove both stand |
+| State, priority, due, title | a change on one side stands; if both changed it, the side that acted later wins, and the overruled value is written into the log with who set it |
+| Prose sections | line by line; conflict markers are left only where both sides rewrote the same lines |
+
+```bash
+pin hooks install     # also sets this up as a git merge driver, for this clone only
+pin resolve           # no driver? rebuild every conflicted ticket from the three versions git kept
+pin resolve --confirm 12   # acknowledge a merge that overruled or kept a DONE state
+```
+
+With the driver, most ticket merges never stop. Without it (a fresh clone, a CI runner), git leaves conflict markers and `pin resolve` gives the same file the driver would have: it reads the three versions from git's index, not the markers. It writes the working file and stops; you read it and `git add` it. If you have already edited the conflicted file by hand, `pin resolve` leaves it alone unless you pass `--force`.
+
+Three things it holds to. A part of a ticket that neither side changed, or only one side changed, is carried over exactly; only a part both sides changed is merged by its structure. The result is the same whichever side does the merge. And a file under `tasks/` that is not a well-formed ticket (a README, frontmatter that is not valid YAML, CRLF line ends) is left to git's own merge. The driver and its routing live in the clone's own git settings (`.git/config`, `.git/info/attributes`); nothing tracked is written. One limit comes from git: it does not pass `-X ours` or `-X theirs` to a merge driver, so those options have no effect on tickets.
+
+`pin doctor` reports `merge_conflict_markers` for a ticket a merge left for a person, and `merge_state_clash` when a merge settled two different states and one of them was DONE, until someone confirms it.
+
 **Credentials.** A credential does not belong in a ticket, private or shared: write where it lives (the vault path, the secret's name), not the value. Because `pin share` moves a ticket's whole history, pin checks what the ticket holds before it leaves. `pin share` refuses a ticket that holds a private key, a cloud or service token (AWS, GitHub, GitLab, Slack, Stripe, Google, npm, Hugging Face, Telegram, `sk-` keys), a JSON web token, a bearer token, or a password or secret in a URL. It names the ticket, the line and the kind, and never prints the text. `pin doctor --staged` runs the same patterns over the ticket content a commit or merge would carry, read from the index, and `pin doctor` reports `credential_in_shared_ticket`. A title makes the file name, so a credential in a title is in the path as well: pin then leaves the slug out of what it prints, and the ticket needs a new title and file name before it can be shared.
 
 If a flagged line is not a credential, `pin share ID --allow-flagged` shares that one ticket (or, for a ticket already shared, records the decision in place). The override is written to the ticket's log with who made it, and it covers only the text that was looked at: a credential added later is flagged again.

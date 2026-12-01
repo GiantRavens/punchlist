@@ -305,9 +305,15 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
    derived, so independent migrations converge. Run per scope, `pin doctor` clean after each, once
    notebook#326 has closed for that scope.
 
+7. pin #60: the structural merge. Built: `cmd/merge.go` (`mergeTicket`), `cmd/resolve.go` (the
+   driver `pin merge-file` and `pin resolve`). The result is symmetric: no side is favoured, and a
+   field both sides changed goes to whoever changed that field later, by the log. Parts only one
+   side changed are carried over exactly, and a file that is not a well-formed ticket is left to
+   git. The driver and its routing are the clone's own settings; nothing tracked is written.
+
 Still to build:
 
-7. pin #60: the structural merge (driver and `pin resolve`). pin #62: the trailer hook, `Closes-Pin`.
+7. pin #62: the trailer hook, `Closes-Pin`.
 8. pin #61: assignee and claims. pin #67: private notes on a shared ticket.
 9. Awareness: `pin events --since` (pin #23) and `pin next` (pin #22), then pin #63: the PROPOSED
    triage state and the `from:` link.

@@ -656,8 +656,8 @@ func isScopeTicketPath(top, path string) bool {
 			return false
 		}
 	}
-	scope, ok := scopePrefix(path, "tasks/")
-	return ok && isPinScopeDir(top, scope)
+	_, ok := ticketScope(top, path)
+	return ok
 }
 
 // stagedSecrets scans the ticket content the next commit would carry. It
