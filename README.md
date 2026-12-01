@@ -128,14 +128,16 @@ pin next --json | jq '.task.id'         # the one to work on now (see below)
 
 ```bash
 pin next                 # the pick, and why
-pin next --json          # {task, reason, factors, ready, skipped}; task is null when nothing is ready
-pin next --begin         # pick it, move it to BEGUN and assign it to you, in one locked step
+pin next --json          # {task, reason, factors, ready, skipped, begun}; task is null when nothing is ready
+pin next --begin         # start something new: pick it, move it to BEGUN and assign it to you, in one locked step
 pin next --new           # pass over work in progress: something to start
 pin next --tag launch    # only among tickets with this tag
 pin next --any           # also consider tickets someone else holds
 ```
 
-A ticket can be picked when its state is TODO or BEGUN, every ticket it depends on is DONE, and nobody else holds it. Among those: a ticket already in progress comes first, then an overdue one (most overdue first), then priority (1 first; no priority comes after every number), then the nearer due date, then the ticket more others are waiting on, then the older one. `reason` reads like "Overdue by 3 days; priority 1; 2 tickets wait on it." and `skipped` counts what was passed over and why. With `--begin`, choosing and claiming happen under the scope's write lock, so several agents asking at once each get a different ticket.
+A ticket can be picked when its state is TODO or BEGUN, every ticket it depends on is DONE, and nobody else holds it. Among those: a ticket already in progress comes first, then an overdue one (most overdue first), then priority (1 first; no priority comes after every number), then the nearer due date, then the ticket more others are waiting on, then the older one. `reason` reads like "Overdue by 3 days; priority 1; 2 tickets wait on it." and `skipped` counts what was passed over and why. A due date names a day, so a ticket is overdue from the day after. "Yours" is your name on any host.
+
+`--begin` always starts something new: it passes over work in progress, and choosing and claiming happen under the scope's write lock, so several agents asking at once each get a different ticket, even when they share one name (as agents on one machine do). `--any` ranks someone else's work in progress like any other ticket, and `--begin` never takes a ticket that is in progress. States are read by what they mean, so a scope that calls its in-progress state STARTED or its finished one SHIPPED works the same.
 
 ### What changed — pin events
 
