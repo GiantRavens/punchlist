@@ -176,6 +176,49 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		}
 	}
 
+	// git tracking something under the private folder: an ignore rule does
+	// not cover a file that is already tracked
+	if sharing {
+		if tracked := trackedPrivatePaths(root); len(tracked) > 0 {
+			report.Findings = append(report.Findings, doctorFinding{
+				File: tracked[0], Check: "private_tracked", Severity: "error",
+				Detail: fmt.Sprintf("git tracks %d file(s) under tasks/%s/, so every change to them is offered for commit; take them out of git, keeping the files: git rm -r --cached -- tasks/%s (what was already committed stays in history)", len(tracked), privateDirName, privateDirName),
+			})
+		}
+	}
+	for _, ct := range tasks {
+		if info, statErr := os.Lstat(ct.path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			report.Findings = append(report.Findings, doctorFinding{
+				File: ct.rel, ID: ct.tsk.ID, Check: "symlink_ticket", Severity: "error",
+				Detail: "this ticket file is a symbolic link; pin reads it but will not write through it. Replace it with the file itself, or remove it",
+			})
+		}
+	}
+
+	// private notes (pin #67) whose ticket is gone
+	if sharing {
+		have := map[string]bool{}
+		for _, ct := range tasks {
+			if ct.tsk.Key != "" {
+				have[strings.ToLower(ct.tsk.Key)] = true
+			}
+		}
+		var orphans []string
+		for key := range privateNoteKeys(root) {
+			if !have[key] {
+				orphans = append(orphans, key)
+			}
+		}
+		sort.Strings(orphans)
+		for _, key := range orphans {
+			rel := filepath.ToSlash(filepath.Join("tasks", privateDirName, privateNotesDir, key+".notes"))
+			report.Findings = append(report.Findings, doctorFinding{
+				File: rel, Check: "private_notes_orphan", Severity: "info",
+				Detail: "private notes for a ticket that is no longer in this scope (deleted, or removed upstream); read them, then delete the file if they are no longer wanted",
+			})
+		}
+	}
+
 	// local numbers (pin #58): the index must never be tracked. A committed
 	// index conflicts on merge and gives one clone another clone's numbers.
 	if indexInUse(root) {
@@ -619,7 +662,7 @@ func printDoctorReport(report *doctorReport, fixed bool) {
 		} else if f.Fixable && !fixed {
 			status = "  [fixable]"
 		}
-		fmt.Printf("  %-9s %s  %s: %s%s\n", f.Severity, f.File, f.Check, f.Detail, status)
+		fmt.Printf("  %-9s %s  %s: %s%s\n", f.Severity, stripControl(f.File), f.Check, stripControl(f.Detail), status)
 	}
 	if len(report.Findings) == 0 {
 		fmt.Println("  all clean")

@@ -163,6 +163,9 @@ func planKeyMigration(root string, keysOnly bool) (*keyMigrationPlan, error) {
 		path := holders[id][0]
 		t := byPath[path]
 		m := keyMigration{path: path, newPath: path, id: id, key: strings.ToLower(t.Key)}
+		if m.key != "" && !validKey(m.key) {
+			return nil, fmt.Errorf("%s holds a key (%q) that is not one pin writes, and the file would be named by it; run `pin doctor` and repair it first", path, t.Key)
+		}
 		if m.key == "" {
 			m.minted = true
 			_, _, created, _ := readIdentity(path)
