@@ -181,7 +181,8 @@ func Execute() {
 			}
 		}
 		// `pin help [command]` is cobra's, which only registers it on Execute
-		if args[0] == "help" {
+		if strings.EqualFold(args[0], "help") {
+			os.Args[1] = "help"
 			if err := root.Execute(); err != nil {
 				os.Exit(1)
 			}
@@ -191,6 +192,13 @@ func Execute() {
 		// (pins #31, #46: `pin help`, `pin statsu`, `pin lst` each made a
 		// task). A title of several words, quoted, is still created.
 		if len(args) == 1 && isBareWord(args[0]) {
+			// a state named alone is a create with its title missing
+			if catalog, err := loadStateCatalog(); err == nil {
+				if _, isState := catalog.Resolve(args[0]); isState {
+					fmt.Fprintf(os.Stderr, "missing title: pin %s \"what needs doing\"\n", args[0])
+					os.Exit(1)
+				}
+			}
 			fmt.Fprint(os.Stderr, bareWordMessage(root, args[0]))
 			os.Exit(1)
 		}
@@ -273,11 +281,24 @@ func editDistance(a, b string) int {
 func bareWordMessage(root *cobra.Command, word string) string {
 	lower := strings.ToLower(word)
 	best, bestDist := "", 3
+	// what people type from habit, for commands pin calls something else
+	if other, ok := map[string]string{"delete": "del", "rm": "del", "remove": "del", "list": "ls", "add": "todo", "new": "todo", "status": "ls", "stat": "ls", "get": "show", "view": "show", "cat": "show", "close": "done", "finish": "done", "open": "todo", "claim": "begun", "rename": "retitle", "title": "retitle"}[lower]; ok {
+		best, bestDist = other, 0
+	}
+	type named struct {
+		name    string
+		aliases []string
+		hidden  bool
+	}
+	commands := []named{{name: "help"}}
 	for _, c := range root.Commands() {
-		if c.Hidden {
+		commands = append(commands, named{c.Name(), c.Aliases, c.Hidden})
+	}
+	for _, c := range commands {
+		if c.hidden {
 			continue
 		}
-		for _, name := range append([]string{c.Name()}, c.Aliases...) {
+		for _, name := range append([]string{c.name}, c.aliases...) {
 			if name != strings.ToLower(name) {
 				continue // the upper-case state aliases
 			}
@@ -296,7 +317,17 @@ func bareWordMessage(root *cobra.Command, word string) string {
 		fmt.Fprintf(&b, "  Did you mean:  pin %s\n", best)
 	}
 	fmt.Fprintf(&b, "  For the commands:  pin --help\n")
-	fmt.Fprintf(&b, "  To create a task with that one-word title:  pin todo %s\n", word)
+	// `pin todo WORD` makes the one-word task, unless WORD would be read as
+	// a ticket (a number, a key) or as another scope's path
+	_, refErr := resolveTaskRefExact(word)
+	switch {
+	case refErr == nil:
+		fmt.Fprintf(&b, "  If you meant that ticket:  pin show %s\n", word)
+	case isPathToken(word):
+		fmt.Fprintf(&b, "  If you meant the scope in that folder:  pin ls %s\n", word)
+	default:
+		fmt.Fprintf(&b, "  To create a task with that one-word title:  pin todo %s\n", word)
+	}
 	return b.String()
 }
 
