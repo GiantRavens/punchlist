@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"punchlist/task"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,7 +21,7 @@ func newNoteCmd() *cobra.Command {
 		Short: "Add a note to a task (or `note ls`/`note rm`)",
 		Args:  cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -37,7 +36,7 @@ func newNoteCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -80,7 +79,7 @@ func newNoteLsCmd() *cobra.Command {
 		Short:   "List a task's notes with indices",
 		Args:    cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -93,7 +92,7 @@ func newNoteLsCmd() *cobra.Command {
 				failf("Error finding task: %v\n", err)
 				return
 			}
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -117,7 +116,7 @@ func newNoteRmCmd() *cobra.Command {
 		Short:   "Remove a note by index (see `pin note ls <id>`)",
 		Args:    cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -135,7 +134,7 @@ func newNoteRmCmd() *cobra.Command {
 				failf("Error finding task: %v\n", err)
 				return
 			}
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return

@@ -134,7 +134,7 @@ func loadTasksByState(catalog *config.StateCatalog) map[string][]*task.Task {
 			return nil
 		}
 
-		t, err := task.Parse(path)
+		t, err := loadTask(path)
 		if err != nil {
 			return nil
 		}

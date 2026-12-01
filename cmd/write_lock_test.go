@@ -29,7 +29,8 @@ func TestMutatorsRequireWriteLock(t *testing.T) {
 		"pin acceptance add", "pin acceptance rm", "pin acceptance set",
 		"pin note", "pin note rm", "pin check", "pin due", "pin pri",
 		"pin tag", "pin tag set", "pin tag rm",
-		"pin meta", "pin del", "pin compact",
+		"pin meta", "pin del", "pin compact", "pin keys on", "pin keys off", "pin keys local",
+		"pin share", "pin private",
 	}
 	for _, path := range mutators {
 		cmd := findCommandByPath(root, path)
@@ -46,7 +47,7 @@ func TestMutatorsRequireWriteLock(t *testing.T) {
 // Read-only commands must NOT take the lock (so they never block on a writer).
 func TestReadersDoNotRequireWriteLock(t *testing.T) {
 	root := NewRootCmd()
-	readers := []string{"pin ls", "pin show", "pin search", "pin acceptance", "pin note ls", "pin deps", "pin doctor"}
+	readers := []string{"pin ls", "pin show", "pin search", "pin acceptance", "pin note ls", "pin deps", "pin doctor", "pin keys", "pin hooks"}
 	for _, path := range readers {
 		cmd := findCommandByPath(root, path)
 		if cmd == nil {

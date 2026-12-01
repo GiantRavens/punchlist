@@ -461,6 +461,52 @@ For implementation details, see `mcp/PLAN.md` (architecture) and `mcp/CLAUDE.md`
 
 ---
 
+## Sharing tickets with a repo
+
+A ticket is a file, so it can travel with the code it describes: a contributor clones, runs `pin ls`, and a pull request carries the code change and the ticket change in one diff. Two things make that safe.
+
+**Keys.** Sequential numbers collide when two clones cannot see each other, so every task also has a short random `key` that never changes. Use the number at your own desk and the key anywhere someone else will read it.
+
+```bash
+pin todo "Fix the parser"       # Created task 12: ...   Key: k7f3qa
+pin show k7f3qa                 # the same task as pin show 12
+pin note k7f3 "found the cause" # a unique prefix (4+ characters) works where only a reference can appear
+pin done k7f3qa                 # state commands and pin tag need the full key
+pin keys                        # is this scope minting keys?
+pin keys on                     # turn it on for an existing scope
+```
+
+New scopes mint keys from the start. For an existing scope, run `pin keys on` once every machine that writes it has pin 1.4.0 or later: an older pin strips the key when it rewrites a task.
+
+**Local numbers.** In a repo shared by git, even the number has to stop being shared: two clones would both mint the next one.
+
+```bash
+pin keys local     # new tasks are named <key>-<slug>.md and hold no number (pin share --init does this too)
+pin todo "..."     # Key: k7f3qa ... Created task 12: tasks/k7f3qa-....md   (12 is yours alone)
+pin show 12        # still works at your desk; another clone may call the same task 31
+```
+
+Each checkout keeps its own numbers in `.punchlist/local/index`, which git ignores. A number never changes and is never reused; a task that arrives by a pull takes the next one. Older `NNN-slug.md` tasks keep theirs. Dependencies on keyed tasks are stored by key. Anything that reads task files directly, not through `pin` or `--json`, will find no `id:` on the new files, so check your own scripts before switching a scope over.
+
+**Private tickets.** Location decides what travels. `tasks/` is tracked by git; `tasks/private/` is ignored.
+
+```bash
+pin share --init --dry-run   # see the plan
+pin share --init             # every existing ticket moves to tasks/private; nothing is shared yet
+pin share 12                 # move a ticket into tasks/, where git will pick it up
+pin private 12               # move it back
+pin todo --private "..."     # or --shared, to override the scope's default (private)
+pin ls --shared              # what travels;  pin ls --private  for what stays
+pin hooks install            # pre-commit guard: refuses a commit that holds a private ticket
+pin doctor --staged          # the same check, for CI
+```
+
+A shared ticket cannot depend on a private one. `pin share` moves the whole file, notes and log included, so read a ticket before you commit it. Sharing cannot be undone once pushed: `pin private` stops future changes leaving, but the history and every clone keep what was committed. The hook guards against accidents (it is per clone, and `--no-verify` skips it), and pin itself never stages, commits or pushes.
+
+Log lines record who made each change (`[by you@host]`). Set `PIN_ACTOR` to choose the name, for example to keep a hostname out of a public repo.
+
+---
+
 ## Configuration
 
 `.punchlist/config.yaml` supports:
@@ -475,6 +521,8 @@ For implementation details, see `mcp/PLAN.md` (architecture) and `mcp/CLAUDE.md`
 - `edit_goyo`: add `+Goyo` for vim/nvim (default false)
 - `browse_margin`: columns of left/right margin in `pin browse` (default 12)
 - `accepting`: when false, the scope is closed to new tasks — `pin todo` walks up to the nearest accepting parent scope, while `ls`/`done`/`note` still serve the scope (default true)
+
+`.punchlist/collab.yaml` holds the collaboration settings (`keys_since`, `sharing`, `default_visibility`, `min_pin`). It is written by `pin keys` and `pin share --init`; it is a file of its own because pins before 1.4.0 drop `config.yaml` fields they do not know.
 
 ```bash
 pin config          # open config in $EDITOR
@@ -491,9 +539,12 @@ State config rules: `name` and aliases must be single-word tokens; `tui_hotkey` 
 your-project/
   .punchlist/
     config.yaml       # project config
+    collab.yaml       # collaboration settings (only when keys or sharing are on)
+    local/index       # this checkout's numbers for key-named tasks (never committed)
   tasks/
     001-write-outline.md
     002-review-plan.md
+    private/          # sharing scopes: tickets git ignores
     ...
   .trash/             # deleted tasks land here (not permanently removed)
 ```

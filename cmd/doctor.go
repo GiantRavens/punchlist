@@ -43,6 +43,7 @@ var (
 func newDoctorCmd() *cobra.Command {
 	var jsonOut bool
 	var fix bool
+	var staged bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check task files for semantic problems (and repair safe ones with --fix)",
@@ -55,6 +56,10 @@ func newDoctorCmd() *cobra.Command {
 			"finding was fixed); 1 when error/warning findings remain — cosmetic info findings never " +
 			"fail the run. Consume --json for automation.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if staged {
+				// the commit guard: judges the git index, needs no scope here
+				return runStagedGuard()
+			}
 			report, err := runDoctor(fix)
 			if err != nil {
 				if printNotPunchlistError(err) {
@@ -87,6 +92,7 @@ func newDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit findings as JSON")
 	cmd.Flags().BoolVar(&fix, "fix", false, "apply mechanically safe repairs")
+	cmd.Flags().BoolVar(&staged, "staged", false, "check the git index for private tickets instead (the commit guard; exits 1 if any are staged)")
 	return cmd
 }
 
@@ -130,7 +136,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		if relErr != nil {
 			rel = path
 		}
-		t, parseErr := task.Parse(path)
+		t, parseErr := loadTask(path)
 		if parseErr != nil {
 			report.Findings = append(report.Findings, doctorFinding{
 				File: rel, Check: "parse_error", Severity: "error", Detail: parseErr.Error(),
@@ -147,6 +153,56 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error walking tasks: %w", err)
 	}
+
+	// keys (pin #56): the earliest keyed task dates when this scope began
+	// minting, which is what makes a later keyless task suspicious
+	// sharing (pin #57): which ids are private, so a shared ticket that
+	// depends on one can be named
+	_, sharing := sharingScope(root)
+	privateIDs := map[int]bool{}
+	if sharing {
+		for _, ct := range tasks {
+			if isPrivatePath(root, ct.path) {
+				privateIDs[ct.tsk.ID] = true
+			}
+		}
+		if rule := gitIgnoreRule(root, "tasks/"+privateDirName+"/pin-probe.md"); rule == "" {
+			if _, gitErr := gitTopLevel(root); gitErr == nil {
+				report.Findings = append(report.Findings, doctorFinding{
+					File: ".gitignore", Check: "private_not_ignored", Severity: "error",
+					Detail: "tasks/" + privateDirName + "/ is not ignored by git, so private tickets can be committed; run `pin share --init` to restore the ignore lines",
+				})
+			}
+		}
+	}
+
+	// local numbers (pin #58): the index must never be tracked. A committed
+	// index conflicts on merge and gives one clone another clone's numbers.
+	if indexInUse(root) {
+		if _, gitErr := gitTopLevel(root); gitErr == nil {
+			rel := ".punchlist/" + localDirName + "/" + indexFileName
+			switch {
+			case gitTracked(root, rel):
+				report.Findings = append(report.Findings, doctorFinding{
+					File: rel, Check: "local_index_tracked", Severity: "error",
+					Detail: "the local number index is tracked by git; take it out with `git rm --cached " + rel + "` and run `pin keys local` to restore the ignore line",
+				})
+			case gitIgnoreRule(root, rel) == "":
+				report.Findings = append(report.Findings, doctorFinding{
+					File: ".gitignore", Check: "local_index_not_ignored", Severity: "error",
+					Detail: "the local number index is not ignored by git and will be committed; run `pin keys local` to restore the ignore line",
+				})
+			}
+		}
+	}
+
+	keysSeen := map[string]string{}
+	keysOn := keysEnabled(root)
+	// keys_since is the only date that means "minting began". The age of the
+	// oldest keyed task does not: an older task can be given a key later (a
+	// repair, the migration), and dating from it flagged every keyless task
+	// created in between.
+	keysBegan := keysBeganAt(root)
 
 	for _, ct := range tasks {
 		t := ct.tsk
@@ -169,13 +225,38 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			idsSeen[t.ID] = ct.rel
 		}
 
+		if head := strings.ToLower(strings.SplitN(filepath.Base(ct.path), "-", 2)[0]); leadingTaskID(filepath.Base(ct.path)) == 0 && isKeyShaped(head) && len(head) >= keyLength && t.Key != "" && head != strings.ToLower(t.Key) {
+			flag("key_mismatch", "error", fmt.Sprintf("file name says key %s but the frontmatter says %s; the frontmatter key is the task's identity, so rename the file or restore the key", head, strings.ToLower(t.Key)), false)
+		}
+		switch {
+		case t.Key != "":
+			key := strings.ToLower(t.Key)
+			if len(key) < keyLength || !isKeyShaped(key) {
+				flag("invalid_key", "warning", fmt.Sprintf("key %q is not %d or more base32 characters starting with a letter", t.Key, keyLength), false)
+			}
+			if prev, dup := keysSeen[key]; dup {
+				flag("duplicate_key", "error", fmt.Sprintf("key %s also used by %s; the task that arrived later must take a new key", key, prev), false)
+			} else {
+				keysSeen[key] = ct.rel
+			}
+		case keysOn && !keysBegan.IsZero() && t.CreatedAt.After(keysBegan):
+			flag("key_missing", "warning", "no key, though this scope was already minting keys when the task was created; a pin older than 1.4.0 is creating tasks here or stripping keys on rewrite", false)
+		}
+
 		if _, known := catalog.Resolve(string(t.State)); !known {
 			flag("unknown_state", "warning", fmt.Sprintf("state %q not in config states or ls_state_order", t.State), false)
 		}
 
-		for _, dep := range t.DependsOn {
+		for _, dep := range t.DepNumbers {
+			if dep < 0 {
+				flag("dangling_dependency", "warning", fmt.Sprintf("depends_on_keys names a key with no task in this scope (%s)", strings.Join(t.DependsOnKeys, ", ")), false)
+				continue
+			}
 			if _, ok := allIDs[dep]; !ok {
 				flag("dangling_dependency", "warning", fmt.Sprintf("depends_on %d not found in scope", dep), false)
+			}
+			if sharing && privateIDs[dep] && !privateIDs[t.ID] {
+				flag("private_dependency", "error", fmt.Sprintf("shared ticket depends on private ticket %d, which other clones cannot see; share it or drop the dependency", dep), false)
 			}
 		}
 
@@ -234,7 +315,9 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		}
 	}
 
-	if cfg.NextID <= maxID {
+	// with local numbers the counter in config.yaml is retired: numbers come
+	// from each checkout's index, so there is nothing to drift
+	if !localNumbersOn(root) && cfg.NextID <= maxID {
 		report.Findings = append(report.Findings, doctorFinding{
 			File: ".punchlist/config.yaml", Check: "next_id_drift", Severity: "error",
 			Detail: fmt.Sprintf("next_id %d <= max task id %d — future id collision", cfg.NextID, maxID),

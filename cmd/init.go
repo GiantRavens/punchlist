@@ -70,6 +70,12 @@ func newInitCmd() *cobra.Command {
 				return
 			}
 
+			// a scope made by this pin mints keys from its first task
+			if err := setKeysEnabled(cwd, true); err != nil {
+				failf("Error enabling keys: %v\n", err)
+				return
+			}
+
 			fmt.Println("Punchlist project initialized successfully.")
 		},
 	}

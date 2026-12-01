@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"punchlist/task"
 	"strings"
 	"time"
 
@@ -198,7 +197,7 @@ func updateTaskTagsSingle(id int, tags []string) error {
 		return err
 	}
 
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		return err
 	}
@@ -221,7 +220,7 @@ func setTaskTagsSingle(id int, tags []string) error {
 	if err != nil {
 		return err
 	}
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		return err
 	}
@@ -241,7 +240,7 @@ func removeTaskTagsSingle(id int, tags []string) error {
 	if err != nil {
 		return err
 	}
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		return err
 	}

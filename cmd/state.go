@@ -46,6 +46,9 @@ func findTaskFile(id int) (string, error) {
 		return "", err
 	}
 
+	// a local number (a task named by key) is found through the index
+	localPath, isLocal, localErr := fileForLocalNumber(filepath.Dir(tasksPath), id)
+
 	var matches []string
 	err = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -64,6 +67,16 @@ func findTaskFile(id int) (string, error) {
 	})
 	if err != nil {
 		return "", err
+	}
+
+	if isLocal {
+		if len(matches) > 0 {
+			// A numbered file arrived (from a branch older than this scope's
+			// switch to local numbers) holding a number this checkout had
+			// already given out. Neither is guessed.
+			return "", fmt.Errorf("task ID %d is ambiguous: it is this checkout's number for a key-named task and also the shared number of %s; repair with `pin renumber --collisions`, which gives the numbered file a key", id, strings.Join(matches, ", "))
+		}
+		return localPath, localErr
 	}
 
 	switch len(matches) {
@@ -196,6 +209,7 @@ func shouldCreateStateFromArgs(args []string) bool {
 
 	hasValidID := false
 	hasNonID := false
+	sawKeyPrefix := false
 	for _, arg := range args {
 		token := strings.TrimSpace(arg)
 		if token == "" {
@@ -208,7 +222,18 @@ func shouldCreateStateFromArgs(args []string) bool {
 		if isPotentialIDToken(token) {
 			return false
 		}
+		if isKeyPrefixHit(token) {
+			sawKeyPrefix = true
+			continue
+		}
 		hasNonID = true
+	}
+
+	// Words that are all key prefixes read as a mistyped reference, so refuse
+	// (the caller reports which key was meant) instead of minting a task with
+	// that title. Beside a plain word, a prefix-shaped word is just a word.
+	if sawKeyPrefix && !hasNonID {
+		return false
 	}
 
 	return hasNonID && !hasValidID
@@ -228,7 +253,8 @@ func isValidIDToken(token string) bool {
 	if strings.Contains(token, "-") {
 		return false
 	}
-	return isAllDigits(token)
+	// a number, or the full key of a task that exists in this scope
+	return isAllDigits(token) || isExactKey(token)
 }
 
 func isPotentialIDToken(token string) bool {
@@ -430,7 +456,7 @@ func updateTaskStateSingle(id int, newState task.State) error {
 		return err
 	}
 
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		return err
 	}

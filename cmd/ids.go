@@ -158,9 +158,10 @@ func expandIDToken(token string) ([]int, error) {
 		return ids, nil
 	}
 
-	id, err := strconv.Atoi(token)
+	// full keys only: these commands also take plain words (see resolveTaskRefExact)
+	id, err := resolveTaskRefExact(token)
 	if err != nil {
-		return nil, fmt.Errorf("invalid task ID: %s", token)
+		return nil, err
 	}
 	return []int{id}, nil
 }

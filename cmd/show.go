@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
-	"punchlist/task"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ func newShowCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			// parse id and load task
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -34,7 +33,7 @@ func newShowCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -51,6 +50,12 @@ func newShowCmd() *cobra.Command {
 
 			// print task details
 			fmt.Printf("ID: %d\n", t.ID)
+			if t.Key != "" {
+				fmt.Printf("Key: %s\n", t.Key)
+			}
+			if vis := scopeVisibility(); vis != nil {
+				fmt.Printf("Visibility: %s\n", vis(t.Path))
+			}
 			fmt.Printf("Title: %s\n", t.Title)
 			fmt.Printf("State: %s\n", t.State)
 			fmt.Printf("Priority: %d\n", t.Priority)
@@ -61,9 +66,9 @@ func newShowCmd() *cobra.Command {
 			fmt.Printf("Started: %s\n", formatOptionalTime(t.StartedAt))
 			fmt.Printf("Completed: %s\n", formatOptionalTime(t.CompletedAt))
 			fmt.Printf("External refs: %s\n", formatList(t.ExternalRefs))
-			if len(t.DependsOn) > 0 {
-				depStrs := make([]string, len(t.DependsOn))
-				for i, d := range t.DependsOn {
+			if len(t.DepNumbers) > 0 {
+				depStrs := make([]string, len(t.DepNumbers))
+				for i, d := range t.DepNumbers {
 					depStrs[i] = strconv.Itoa(d)
 				}
 				fmt.Printf("Depends on: %s\n", strings.Join(depStrs, ", "))

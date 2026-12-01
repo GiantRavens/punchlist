@@ -186,12 +186,22 @@ func TestParseDependsList(t *testing.T) {
 		{"{1}", []int{1}},
 		{"", nil},
 		{"{}", nil},
-		{"abc", nil},
-		{"1,abc,3", []int{1, 3}},
+	}
+
+	// an entry that is neither a number nor a known key is an error: it used
+	// to be dropped silently, leaving fewer dependencies than were asked for
+	for _, bad := range []string{"abc", "1,abc,3"} {
+		if got, err := parseDependsList(bad); err == nil {
+			t.Errorf("parseDependsList(%q) = %v, want an error", bad, got)
+		}
 	}
 
 	for _, tt := range tests {
-		result := parseDependsList(tt.input)
+		result, err := parseDependsList(tt.input)
+		if err != nil {
+			t.Errorf("parseDependsList(%q): %v", tt.input, err)
+			continue
+		}
 		if len(result) != len(tt.expected) {
 			t.Errorf("parseDependsList(%q) = %v, want %v", tt.input, result, tt.expected)
 			continue

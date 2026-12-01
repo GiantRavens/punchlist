@@ -117,7 +117,7 @@ func newSearchCmd() *cobra.Command {
 					return err
 				}
 				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") {
-					t, err := task.Parse(path)
+					t, err := loadTask(path)
 					if err != nil {
 						fmt.Fprintf(os.Stderr, "Error parsing task file %s: %v\n", path, err)
 						return nil // continue walking

@@ -179,6 +179,7 @@ func TestDoctorFixMergesDuplicateNotesBeforeLog(t *testing.T) {
 func TestDoctorFixTightensLooseLists(t *testing.T) {
 	teardown := doctorSetupScope(t)
 	defer teardown()
+	t.Setenv("PIN_ACTOR", "tester")
 	if _, err := executeCommand("todo", "loose legacy task"); err != nil {
 		t.Fatal(err)
 	}
@@ -216,10 +217,10 @@ func TestDoctorFixTightensLooseLists(t *testing.T) {
 	if !strings.Contains(got, "second note\n  continuation line") {
 		t.Fatalf("expected continuation line kept with its item:\n%s", got)
 	}
-	if !strings.Contains(got, "Created task\n- 2026-01-03") {
+	if !strings.Contains(got, "Created task [by tester]\n- 2026-01-03") {
 		t.Fatalf("expected tight Log list:\n%s", got)
 	}
-	if strings.Contains(got, "note\n\n- ") || strings.Contains(got, "task\n\n- ") {
+	if strings.Contains(got, "note\n\n- ") || strings.Contains(got, "tester]\n\n- ") {
 		t.Fatalf("expected no blank lines between entries:\n%s", got)
 	}
 
