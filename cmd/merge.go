@@ -689,7 +689,7 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 
 	merged := *first
 	merged.Path = ""
-	if !pick("title", base.Title, first.Title, second.Title) {
+	if !pick("title", base.Title, first.Title, second.Title, "title changed from") {
 		merged.Title = second.Title
 	}
 	stateClashed := first.State != second.State && first.State != base.State && second.State != base.State
