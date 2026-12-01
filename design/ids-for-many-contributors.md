@@ -330,9 +330,26 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
 13. pin #63: triage and provenance. Built: `cmd/triage.go`. PROPOSED is a built-in state; `pin triage`
     names maintainers and lists the queue; `from:` on create, shown by `pin show` and `pin deps`.
 
+14. pin #71: the forge. Built: `cmd/mergeable.go`. Found by `scripts/e2e_collab.py --github` on
+    2026-12-01: GitHub's merge runs on its servers, where no clone's driver exists, so two pull
+    requests that change one ticket conflict once the first merges. Options weighed:
+    - A tracked `.gitattributes` with git's built-in `union` driver. Tried: GitHub ignores it (the
+      merge button refused with "merge conflicts"). It would also have doubled `updated_at` and any
+      field both sides set. Rejected on evidence.
+    - A file format with nothing two sides both rewrite (no stored `updated_at`, one file per note).
+      Two appends at one place still conflict in a three-way text merge, so only one file per entry
+      would do it. Too large a change to the format for what it buys. Rejected.
+    - A CI job that merges the default branch into each conflicted pull request with pin installed
+      and pushes. Works only for branches in the same repo, not forks, and needs a released binary
+      on the runner. Left for evidence that the local step is not enough (pin #64's list).
+    - Say so early and name the local fix. Chosen: `pin mergeable` lists the tickets both sides
+      changed, the `pre-push` hook prints it as a warning, and `git merge origin/main` in a clone
+      with the driver settles them. The e2e scenario `pr-two-on-one-ticket` runs the whole flow
+      against GitHub.
+
 Still to build:
 
-14. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then
+15. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then
     the Issues bridge.
 
 Outside this repo: notebook#326, the direct readers of task files, before any notebook scope opts in.

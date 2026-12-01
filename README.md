@@ -598,6 +598,17 @@ pin resolve --confirm 12   # acknowledge a merge that overruled or kept a DONE s
 
 With the driver, most ticket merges never stop. Without it (a fresh clone, a CI runner), git leaves conflict markers and `pin resolve` gives the same file the driver would have: it reads the three versions from git's index, not the markers. It writes the working file and stops; you read it and `git add` it. If you have already edited the conflicted file by hand, `pin resolve` leaves it alone unless you pass `--force`.
 
+**At the forge.** GitHub and GitLab merge on their own servers, where no clone's merge driver runs: there a ticket is plain text, and because every change moves `updated_at`, a pull request whose branch touched a ticket that has since changed on the default branch is reported as conflicting. (A tracked `.gitattributes` does not change this; GitHub ignores even git's built-in `union` driver.) The way through is one merge on your machine:
+
+```bash
+git fetch
+pin mergeable            # the tickets this branch and the default branch both changed; exits 1 if any
+git merge origin/main    # the driver settles them
+git push                 # the pull request is mergeable again
+```
+
+With the hooks installed, `git push` prints the same list as a warning whenever there is one, and goes ahead. The comparison is with `origin`'s default branch as of your last fetch.
+
 Three things it holds to. A part of a ticket that neither side changed, or only one side changed, is carried over exactly; only a part both sides changed is merged by its structure. The result is the same whichever side does the merge. And a file under `tasks/` that is not a well-formed ticket (a README, frontmatter that is not valid YAML, CRLF line ends) is left to git's own merge. The driver and its routing live in the clone's own git settings (`.git/config`, `.git/info/attributes`); nothing tracked is written. One limit comes from git: it does not pass `-X ours` or `-X theirs` to a merge driver, so those options have no effect on tickets.
 
 `pin doctor` reports `merge_conflict_markers` for a ticket a merge left for a person, and `merge_state_clash` when a merge settled two different states and one of them was DONE, until someone confirms it.
@@ -794,7 +805,7 @@ scripts/e2e_collab.py --list                 # the scenarios;  --only NAME,  --k
 
 With `--github` it also opens and merges pull requests (merge commit, squash, rebase, two pull requests on one ticket, an outsider's proposal). The scratch repository is created private if missing; an existing one is used only if its description carries the script's marker, because the script force pushes `main` there between scenarios. It needs `gh` logged in with the `repo` scope. Every contributor pushes as your one GitHub account, so it does not cover forks or review rules.
 
-What the GitHub run established (2026-12-01): a `Closes-Pin` line survives merge, squash and rebase merges and closes the ticket on the next pull; and when two pull requests change one ticket, GitHub reports the second as conflicting, because the merge driver is a setting of each clone and the forge merges tickets as plain text. Merging `main` into the branch locally, where the driver runs, clears it.
+What the GitHub run established (2026-12-01): a `Closes-Pin` line survives merge, squash and rebase merges and closes the ticket on the next pull; and when two pull requests change one ticket, GitHub reports the second as conflicting, because the merge driver is a setting of each clone and the forge merges tickets as plain text. Merging `main` into the branch locally, where the driver runs, clears it. `pin mergeable` and the pre-push warning say so before the push.
 
 ### Releasing
 
