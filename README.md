@@ -782,6 +782,20 @@ make install  # go install with version ldflags
 
 For command grammar details, see `docs/grammar.md`.
 
+### End-to-end check of the collaboration features
+
+`scripts/e2e_collab.py` plays several contributors (separate clones, actor names and git identities) against a real remote and checks what each of them ends up with: keys and local numbers, private tickets and notes, the merge driver and `pin resolve`, claims, `Closes-Pin`, the credential guard, triage, `pin events` and `pin next`, `pin set`, `pin retitle`, and the key migration.
+
+```bash
+scripts/e2e_collab.py                        # remote is a bare repository in a temp folder
+scripts/e2e_collab.py --github you/pin-e2e   # remote is a private scratch repository on GitHub
+scripts/e2e_collab.py --list                 # the scenarios;  --only NAME,  --keep,  -v,  --report FILE
+```
+
+With `--github` it also opens and merges pull requests (merge commit, squash, rebase, two pull requests on one ticket, an outsider's proposal). The scratch repository is created private if missing; an existing one is used only if its description carries the script's marker, because the script force pushes `main` there between scenarios. It needs `gh` logged in with the `repo` scope. Every contributor pushes as your one GitHub account, so it does not cover forks or review rules.
+
+What the GitHub run established (2026-12-01): a `Closes-Pin` line survives merge, squash and rebase merges and closes the ticket on the next pull; and when two pull requests change one ticket, GitHub reports the second as conflicting, because the merge driver is a setting of each clone and the forge merges tickets as plain text. Merging `main` into the branch locally, where the driver runs, clears it.
+
 ### Releasing
 
 A release is a push. Bump `VERSION`, add a `## <version>` section to `CHANGELOG.md`,
