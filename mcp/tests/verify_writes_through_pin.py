@@ -117,6 +117,29 @@ else:
     print("SKIP E privacy: needs pin 1.4.0 or later on PATH, and git")
     skipped.append("E")
 
+# G: credentials (pin #68). Runs after E, in the sharing scope it set up. The
+# tokens are assembled here so this file holds nothing a scanner would stop.
+if "E" not in skipped:
+    aws = "AKIA" + "IOSFODNN7" + "EXAMPLE"
+    gh = "ghp_" + "a1B2" * 9
+    n_before = len(list((dom/"tasks").rglob("*.md")))
+    r = call("punchlist_create", domain=dname, title="use " + aws, visibility="shared")
+    check("G shared create with a credential is refused", "error" in r and "not written" in r["error"], str(r)[:120])
+    check("G the refusal does not repeat the credential", aws not in json.dumps(r), "")
+    check("G the refusal is not an internal error", "Internal error" not in r.get("error", ""), r.get("error", "")[:80])
+    check("G nothing was created", len(list((dom/"tasks").rglob("*.md"))) == n_before, "")
+    r = call("punchlist_create", domain=dname, title="private with " + aws, visibility="private")
+    check("G private create is written and the warning relayed", r.get("created") and any("Warning" in w for w in r.get("warnings", [])), str(r)[:160])
+    check("G neither the reply nor the file name holds the credential", aws.lower() not in json.dumps(r).lower(), str(r)[:160])
+    r = call("punchlist_create", domain=dname, title="clean title", visibility="shared", body="key " + gh)
+    check("G a refused body says the ticket exists", "was created" in r.get("error", "") and gh not in json.dumps(r), str(r)[:160])
+    r2 = call("punchlist_create", domain=dname, title="half applied", visibility="shared")
+    u = call("punchlist_update", domain=dname, id=r2.get("id"), state="BEGUN", add_tags=[gh])
+    check("G a refused step names what was applied before it", "State set to BEGUN" in u.get("error", "") and gh not in json.dumps(u), str(u)[:200])
+else:
+    print("SKIP G credentials: needs E")
+    skipped.append("G")
+
 # F: an older pin must never write a scope that shares (pin #57). Runs when
 # the pin on PATH is older than 1.4.0: the sharing scope is laid down by hand,
 # as a newer pin on another host would have left it.

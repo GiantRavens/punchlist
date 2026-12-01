@@ -114,6 +114,9 @@ func createTaskFromArgsInDir(args []string, flags createFlags) error {
 	// bridge, and scripts in other repos, most with a regex and at least one
 	// by taking the last line of stdout. So its shape never changes and it
 	// stays the last line; anything added goes above it.
+	if newTask.Warning != "" {
+		fmt.Fprintln(os.Stderr, newTask.Warning)
+	}
 	if newTask.Key != "" {
 		fmt.Printf("Key: %s\n", newTask.Key)
 	}
@@ -247,7 +250,10 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	}
 
 	// build file path
-	slug := slugify(title)
+	// the file name is made from the title, and a path is printed, logged and
+	// passed around far more freely than a ticket's text: what the scan flags
+	// in a title is left out of the name (pin #68)
+	slug := slugify(redactSecrets(title))
 	idWidth := idWidthFromConfig(cfg)
 	filename := fmt.Sprintf("%0*d-%s.md", idWidth, id, slug)
 	if localNumbers {
@@ -304,6 +310,14 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	if newTask.State == task.StateBegun {
 		claimTask(newTask) // born in progress: whoever made it is on it
 	}
+
+	// a credential in the title or body (pin #68): refused when the ticket
+	// would travel with the repo, before anything is written or numbered
+	warning, err := secretVerdict(newTask, filePath, true)
+	if err != nil {
+		return nil, err
+	}
+	newTask.Warning = warning
 
 	if err := newTask.Write(filePath); err != nil {
 		return nil, fmt.Errorf("error writing task file: %w", err)

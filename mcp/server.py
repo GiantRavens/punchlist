@@ -101,6 +101,15 @@ def _pin_version() -> tuple:
     return _PIN_VERSION
 
 
+class PinRefused(RuntimeError):
+    """pin exited non-zero: it refused the write and said why."""
+
+
+# Warnings pin printed during the tool call in progress. Cleared when a write
+# tool starts, returned in its reply.
+_WARNINGS: list[str] = []
+
+
 def _run_pin(domain: "PunchlistDomain", argv: list[str]) -> str:
     """Run one `pin` mutation inside the domain's directory, returning stdout.
 
@@ -128,15 +137,23 @@ def _run_pin(domain: "PunchlistDomain", argv: list[str]) -> str:
             cmd, cwd=str(domain.root), capture_output=True, text=True, timeout=60
         )
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"`pin {' '.join(argv)}` did not finish within 60s")
+        raise RuntimeError(f"`pin {argv[0]}` did not finish within 60s")
     except FileNotFoundError as e:
         raise RuntimeError(
             f"could not run `pin` ({cmd[0]}): {e}. "
             "Put pin on PATH or set PUNCHLIST_PIN_BIN."
         )
     if proc.returncode != 0:
+        # Only the verb is named. The arguments are the caller's text, and a
+        # refusal by pin's credential scan means that text may hold one: pin's
+        # own message never repeats it, and neither may this one (or the log).
         detail = (proc.stderr or proc.stdout or "").strip()
-        raise RuntimeError(f"`pin {' '.join(argv)}` failed: {detail}")
+        raise PinRefused(f"`pin {argv[0]}` failed: {detail}")
+    # pin warns on stderr and still exits 0 (a credential written to a private
+    # ticket, a claim taken over). Keep those lines for the reply.
+    for line in (proc.stderr or "").splitlines():
+        if line.startswith("Warning:"):
+            _WARNINGS.append(line)
     return proc.stdout
 
 
@@ -980,7 +997,12 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
         workspace.refresh()  # re-scan domains each call (cheap)
 
         try:
+            del _WARNINGS[:]
             result = _handle_tool(name, arguments)
+        except PinRefused as e:
+            # pin said no and said why: an answer, not a fault of the server
+            logger.warning(f"pin refused a write in tool {name}")
+            result = {"error": str(e)}
         except ValueError as e:
             result = {"error": str(e)}
         except FileNotFoundError as e:
@@ -1144,7 +1166,15 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             # The MCP's `body` is a free-form note — route it through `pin note`
             # (which appends to ## Notes), not into ## Log.
             if args.get("body"):
-                _run_pin(domain, ["note", str(task_id), args["body"]])
+                try:
+                    _run_pin(domain, ["note", str(task_id), args["body"]])
+                except PinRefused as e:
+                    # The ticket exists. Saying only "failed" invites a retry
+                    # that makes a second one.
+                    raise PinRefused(
+                        f"task {task_id} was created ({filename}) but its body was not added: {e}. "
+                        "Do not create it again; add the note with punchlist_update."
+                    )
 
             result = {
                 "created": True,
@@ -1160,6 +1190,8 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             vm = re.search(r"^Visibility: (\S+)$", out, re.MULTILINE)
             if vm:
                 result["visibility"] = vm.group(1)
+            if _WARNINGS:
+                result["warnings"] = list(_WARNINGS)
             return result
 
         # -- punchlist_update --
@@ -1181,51 +1213,60 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             # each one takes and releases the project write lock, so concurrent
             # updates serialize. pin auto-logs state/priority to ## Log.
 
-            # State — validated against this domain's catalog first. pin also
-            # stamps started_at (BEGUN) / completed_at (DONE) itself.
-            if "state" in args:
-                new_state = domain.validate_state(args["state"])
-                _run_pin(domain, [new_state, task_id])
-                changes.append(f"State set to {new_state}")
+            try:
+                # State — validated against this domain's catalog first. pin also
+                # stamps started_at (BEGUN) / completed_at (DONE) itself.
+                if "state" in args:
+                    new_state = domain.validate_state(args["state"])
+                    _run_pin(domain, [new_state, task_id])
+                    changes.append(f"State set to {new_state}")
 
-            # Priority (pin treats 0 as clear).
-            if args.get("priority") is not None:
-                _run_pin(domain, ["pri", task_id, str(int(args["priority"]))])
-                changes.append(f"Priority set to {args['priority']}")
+                # Priority (pin treats 0 as clear).
+                if args.get("priority") is not None:
+                    _run_pin(domain, ["pri", task_id, str(int(args["priority"]))])
+                    changes.append(f"Priority set to {args['priority']}")
 
-            # Tags: replace (`tag set`), add (`tag`), remove (`tag rm`).
-            if "tags" in args:
-                new_tags = args["tags"] or []
-                if new_tags:
-                    _run_pin(domain, ["tag", "set", task_id, _tag_brace(new_tags)])
-                    changes.append(f"Tags set to {new_tags}")
-                else:
-                    # Replace-with-empty == clear: drop whatever is present.
-                    current = parse_task_metadata(path).get("tags") or []
-                    if current:
-                        _run_pin(
-                            domain, ["tag", "rm", task_id, _tag_brace(current)]
-                        )
-                    changes.append("Tags cleared")
-            if args.get("add_tags"):
-                _run_pin(domain, ["tag", task_id, _tag_brace(args["add_tags"])])
-                changes.append(f"Added tags: {args['add_tags']}")
-            if args.get("remove_tags"):
-                _run_pin(
-                    domain, ["tag", "rm", task_id, _tag_brace(args["remove_tags"])]
-                )
-                changes.append(f"Removed tags: {args['remove_tags']}")
+                # Tags: replace (`tag set`), add (`tag`), remove (`tag rm`).
+                if "tags" in args:
+                    new_tags = args["tags"] or []
+                    if new_tags:
+                        _run_pin(domain, ["tag", "set", task_id, _tag_brace(new_tags)])
+                        changes.append(f"Tags set to {new_tags}")
+                    else:
+                        # Replace-with-empty == clear: drop whatever is present.
+                        current = parse_task_metadata(path).get("tags") or []
+                        if current:
+                            _run_pin(
+                                domain, ["tag", "rm", task_id, _tag_brace(current)]
+                            )
+                        changes.append("Tags cleared")
+                if args.get("add_tags"):
+                    _run_pin(domain, ["tag", task_id, _tag_brace(args["add_tags"])])
+                    changes.append(f"Added tags: {args['add_tags']}")
+                if args.get("remove_tags"):
+                    _run_pin(
+                        domain, ["tag", "rm", task_id, _tag_brace(args["remove_tags"])]
+                    )
+                    changes.append(f"Removed tags: {args['remove_tags']}")
 
-            # Free-form note → ## Notes.
-            if args.get("add_note"):
-                _run_pin(domain, ["note", task_id, args["add_note"]])
-                changes.append("Added note")
+                # Free-form note → ## Notes.
+                if args.get("add_note"):
+                    _run_pin(domain, ["note", task_id, args["add_note"]])
+                    changes.append("Added note")
+            except PinRefused as e:
+                # Each field is its own pin call, so the ones before the
+                # refusal stand. Say which, or the caller repeats them.
+                done = "; ".join(changes) if changes else "nothing"
+                raise PinRefused(f"{e} Applied before the refusal: {done}.")
 
-            return {
+            reply = {
                 "updated": bool(changes),
                 "id": args["id"],
                 "changes": changes,
             }
+            if _WARNINGS:
+                reply["warnings"] = list(_WARNINGS)
+            return reply
 
         # -- punchlist_summary --
         if name == "punchlist_summary":

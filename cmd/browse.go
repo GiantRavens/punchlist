@@ -555,6 +555,10 @@ func mutateBrowseTask(current *task.Task, mutate func(*task.Task)) error {
 			return err
 		}
 		mutate(fresh)
+		// the TUI cannot print a warning mid-render; a refusal it can show
+		if _, err := secretVerdict(fresh, fresh.Path, false); err != nil {
+			return err
+		}
 		if err := fresh.Write(fresh.Path); err != nil {
 			return err
 		}

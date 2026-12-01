@@ -55,6 +55,7 @@ func newNoteCmd() *cobra.Command {
 					failf("Error: %v\n", err)
 					return
 				}
+				warnSecretsInText("the private note", args[1])
 				if err := addPrivateNote(root, key, args[1]); err != nil {
 					failf("Error writing the private note: %v\n", err)
 					return
@@ -65,7 +66,7 @@ func newNoteCmd() *cobra.Command {
 
 			addNote(t, args[1])
 
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
@@ -198,7 +199,7 @@ func newNoteRmCmd() *cobra.Command {
 				failf("Error updating task: %v\n", err)
 				return
 			}
-			fmt.Printf("Removed note %d from task %d: %s\n", index, id, removed)
+			fmt.Printf("Removed note %d from task %d: %s\n", index, id, redactSecrets(removed))
 		},
 	}
 	cmd.Flags().BoolVar(&private, "private", false, "remove one of the ticket's private notes instead")

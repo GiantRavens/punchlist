@@ -19,7 +19,9 @@ var exitCode int
 
 // failf reports a command error to stderr and marks the run as failed.
 func failf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, format, args...)
+	// an error often quotes the argument it rejects, and the argument may be
+	// the credential someone just pasted: what the scan flags is masked
+	fmt.Fprint(os.Stderr, redactSecrets(fmt.Sprintf(format, args...)))
 	exitCode = 1
 }
 
