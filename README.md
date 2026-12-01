@@ -116,10 +116,26 @@ pin ls --json
 pin ls todo --json
 pin show --json 12
 pin search --json "keyword"
-pin ls --ready --json | jq '.[0].id'    # next actionable task
+pin ls --ready --json | jq '.[].id'     # every task whose dependencies are done
+pin next --json | jq '.task.id'         # the one to work on now (see below)
 ```
 
 `pin ls --json` returns a task array without body. `pin show --json` includes the full body, metadata, and acceptance criteria.
+
+### What to work on — pin next
+
+`pin next` picks the single best ticket to work on and says what decided it, so the policy is the tool's and not each script's.
+
+```bash
+pin next                 # the pick, and why
+pin next --json          # {task, reason, factors, ready, skipped}; task is null when nothing is ready
+pin next --begin         # pick it, move it to BEGUN and assign it to you, in one locked step
+pin next --new           # pass over work in progress: something to start
+pin next --tag launch    # only among tickets with this tag
+pin next --any           # also consider tickets someone else holds
+```
+
+A ticket can be picked when its state is TODO or BEGUN, every ticket it depends on is DONE, and nobody else holds it. Among those: a ticket already in progress comes first, then an overdue one (most overdue first), then priority (1 first; no priority comes after every number), then the nearer due date, then the ticket more others are waiting on, then the older one. `reason` reads like "Overdue by 3 days; priority 1; 2 tickets wait on it." and `skipped` counts what was passed over and why. With `--begin`, choosing and claiming happen under the scope's write lock, so several agents asking at once each get a different ticket.
 
 ### What changed — pin events
 
@@ -379,7 +395,7 @@ meta:
 - Keep tasks small and specific — one outcome per ticket.
 - Include concrete acceptance checks; use `pin check` to toggle them as you go.
 - Use `pin meta` to capture provenance: source meeting, who assigned it, and to whom.
-- Use `depends:` and `pin ls --ready` so agents always pick the right next task.
+- Use `depends:`, priorities and due dates, and let `pin next` pick: it returns one ready ticket and the reason (`pin next --begin` also claims it).
 - Treat `pin note` as a running log — decisions, commands run, blockers hit.
 - See `AGENTS.md` for machine-facing guidance and `docs/assistant-brief.md` for an extended agent workflow guide.
 
