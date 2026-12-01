@@ -194,6 +194,11 @@ func newHooksCmd() *cobra.Command {
 				}
 			}
 			if installed == len(guardHooks) {
+				if mergeDriverInstalled() {
+					fmt.Println("Merge driver installed: tickets are merged by structure.")
+				} else {
+					fmt.Println("Merge driver not installed (tickets merge as plain text; `pin resolve` repairs a conflict). Run `pin hooks install` again.")
+				}
 				return
 			}
 			if installed > 0 {
@@ -331,7 +336,7 @@ func installHook(pinPath string) error {
 	}
 	fmt.Println("It refuses a commit or merge that holds a private ticket, or a ticket with a credential in it.")
 	fmt.Println("It guards against accidents: --no-verify skips it.")
-	return nil
+	return installMergeDriver(pinPath)
 }
 
 func uninstallHook() error {
@@ -361,5 +366,6 @@ func uninstallHook() error {
 	if !removed {
 		fmt.Println("The commit guard is not installed here.")
 	}
+	uninstallMergeDriver()
 	return nil
 }
