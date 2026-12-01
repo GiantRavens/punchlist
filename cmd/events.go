@@ -77,6 +77,8 @@ var eventKinds = []string{
 var (
 	stateChangeRe    = regexp.MustCompile(`(?i)^state changed from (\S+) to (\S+)$`)
 	priorityChangeRe = regexp.MustCompile(`(?i)^priority changed from (\S+) to (\S+)$`)
+	prioritySetRe    = regexp.MustCompile(`(?i)^priority set to (\S+)$`)
+	priorityClearRe  = regexp.MustCompile(`(?i)^priority cleared \(was (\S+)\)$`)
 	assignedRe       = regexp.MustCompile(`^Assigned to (\S+)(?: \(was ([^)]+)\))?$`)
 	assignClearedRe  = regexp.MustCompile(`^Assignee cleared \(was ([^)]+)\)$`)
 )
@@ -95,12 +97,16 @@ func classify(message string) (kind, from, to string) {
 	case priorityChangeRe.MatchString(first):
 		m := priorityChangeRe.FindStringSubmatch(first)
 		return "priority", m[1], m[2]
+	case prioritySetRe.MatchString(first):
+		return "priority", "", prioritySetRe.FindStringSubmatch(first)[1]
+	case priorityClearRe.MatchString(first):
+		return "priority", priorityClearRe.FindStringSubmatch(first)[1], ""
 	case assignedRe.MatchString(first):
 		m := assignedRe.FindStringSubmatch(first)
 		return "assigned", m[2], m[1]
 	case assignClearedRe.MatchString(first):
 		return "assigned", assignClearedRe.FindStringSubmatch(first)[1], ""
-	case strings.HasPrefix(lower, "added due date") || strings.HasPrefix(lower, "due date "):
+	case strings.HasPrefix(lower, "added due date") || strings.HasPrefix(lower, "due date ") || strings.HasPrefix(lower, "removed due date"):
 		return "due", "", ""
 	case strings.HasPrefix(lower, "shared:") || strings.HasPrefix(lower, "made private") || strings.HasPrefix(lower, "moved to private"):
 		return "shared", "", ""
@@ -137,6 +143,14 @@ func entriesOf(body string) []ticketEntry {
 // eventOf turns an entry of a ticket into an event.
 func eventOf(t *task.Task, e ticketEntry) event {
 	message := entryStamp.ReplaceAllString(e.text, "")
+	ev := baseEvent(t)
+	ev.Time = e.at
+	if e.note {
+		// a note is its author's words to the last character: a note that
+		// ends "[by someone]" was not written by them
+		ev.Kind, ev.Message = "note", message
+		return ev
+	}
 	first, rest, multi := strings.Cut(message, "\n")
 	actor, first := logLineActor(first)
 	if multi {
@@ -144,12 +158,7 @@ func eventOf(t *task.Task, e ticketEntry) event {
 	} else {
 		message = first
 	}
-	ev := baseEvent(t)
-	ev.Time, ev.Actor, ev.Message = e.at, actor, message
-	if e.note {
-		ev.Kind = "note"
-		return ev
-	}
+	ev.Actor, ev.Message = actor, message
 	ev.Kind, ev.From, ev.To = classify(message)
 	return ev
 }
@@ -158,13 +167,30 @@ func baseEvent(t *task.Task) event {
 	return event{ID: t.ID, Key: t.Key, Title: t.Title, State: t.State, Assignee: t.Assignee, Path: t.Path}
 }
 
-// identityOf names a ticket across two versions of a scope: its key, else
-// its shared number.
-func identityOf(t *task.Task) string {
+// identitiesOf gives every name a ticket answers to across two versions of a
+// scope: its key, the shared number it has, and the shared number it had
+// before the scope moved to keys. A ticket as it was before `pin keys
+// --apply` has only a number; the same ticket after has a key and that
+// number as legacy_id, and the two must be seen as one.
+func identitiesOf(t *task.Task) []string {
+	var ids []string
 	if t.Key != "" {
-		return "k:" + strings.ToLower(t.Key)
+		ids = append(ids, "k:"+strings.ToLower(t.Key))
 	}
-	return "n:" + strconv.Itoa(t.ID)
+	if t.LegacyID > 0 {
+		ids = append(ids, "n:"+strconv.Itoa(t.LegacyID))
+	}
+	if !t.LocalNumber && (t.ID != 0 || t.Key == "") {
+		ids = append(ids, "n:"+strconv.Itoa(t.ID))
+	}
+	return ids
+}
+
+// isTicket tells a ticket from another markdown file under tasks/ (a
+// README, loose notes): the lenient reader gives those no identity and no
+// creation time.
+func isTicket(t *task.Task) bool {
+	return t.Key != "" || t.ID != 0 || !t.CreatedAt.IsZero()
 }
 
 var relativeSince = regexp.MustCompile(`^(\d+)\s*(m|min|h|d|w)$`)
@@ -185,7 +211,7 @@ func parseSince(text string, now time.Time) (time.Time, error) {
 	}
 	if m := relativeSince.FindStringSubmatch(s); m != nil {
 		n, err := strconv.Atoi(m[1])
-		if err != nil || n > 100000 {
+		if err != nil || n > 100000 || (m[2] == "w" && n > 10000) {
 			return time.Time{}, fmt.Errorf("--since %q is out of range", text)
 		}
 		switch m[2] {
@@ -223,6 +249,9 @@ func scopeTickets(root string) []*task.Task {
 			fmt.Fprintf(os.Stderr, "Error parsing task file %s: %v\n", path, err)
 			return nil
 		}
+		if !isTicket(t) {
+			return nil
+		}
 		hydrate(root, t)
 		out = append(out, t)
 		return nil
@@ -232,13 +261,16 @@ func scopeTickets(root string) []*task.Task {
 
 // oldTicket is what --rev needs to know of a ticket as it was.
 type oldTicket struct {
-	raw     string
-	entries map[string]bool
+	raw string
+	// entries counts each stamped line by its text: two notes that read the
+	// same, written in the same second, are two
+	entries map[string]int
 	task    *task.Task
+	claimed bool // a ticket in the checkout answers to it
 }
 
 // ticketsAt reads the scope's tickets as commit rev held them, by identity.
-func ticketsAt(root, rev string) (map[string]oldTicket, error) {
+func ticketsAt(root, rev string) (map[string]*oldTicket, error) {
 	top, err := gitTopLevel(root)
 	if err != nil {
 		return nil, fmt.Errorf("--rev needs a git work tree: %w", err)
@@ -264,35 +296,45 @@ func ticketsAt(root, rev string) (map[string]oldTicket, error) {
 		return nil, fmt.Errorf("the scope at %s is not inside the work tree %s", root, top)
 	}
 	rel = filepath.ToSlash(rel)
-	listing, err := git(top, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, "--", rel)
+	// Blobs are asked for by object id. Asked for as "<commit>:<path>", git
+	// walks the tree once per name, which made a scope of 15,000 tickets
+	// take twelve seconds; by id the same read takes a twentieth of one.
+	listing, err := git(top, "ls-tree", "-r", "-z", "--full-tree", commit, "--", rel)
 	if err != nil {
 		return nil, err
 	}
-	var paths []string
-	for _, p := range strings.Split(listing, "\x00") {
-		if strings.HasSuffix(p, ".md") && !strings.ContainsAny(p, "\n\r") {
-			paths = append(paths, p)
+	var paths, oids []string
+	for _, line := range strings.Split(listing, "\x00") {
+		meta, p, found := strings.Cut(line, "\t")
+		fields := strings.Fields(meta)
+		if !found || len(fields) != 3 || fields[1] != "blob" || !strings.HasSuffix(p, ".md") {
+			continue
 		}
+		paths, oids = append(paths, p), append(oids, fields[2])
 	}
-	blobs, err := gitBlobs(top, commit+":", paths)
+	blobs, err := gitBlobs(top, "", oids)
 	if err != nil {
 		return nil, err
 	}
-	old := map[string]oldTicket{}
-	for _, p := range paths {
-		raw, ok := blobs[p]
+	old := map[string]*oldTicket{}
+	for i, p := range paths {
+		raw, ok := blobs[oids[i]]
 		if !ok {
 			continue
 		}
 		t, err := task.ParseBytes([]byte(raw), filepath.Join(top, filepath.FromSlash(p)))
-		if err != nil {
-			continue // not a ticket then (a README under tasks/), so not one to compare
+		if err != nil || !isTicket(t) {
+			continue // not a ticket (a README under tasks/), so not one to compare
 		}
-		o := oldTicket{raw: raw, entries: map[string]bool{}, task: t}
+		o := &oldTicket{raw: raw, entries: map[string]int{}, task: t}
 		for _, e := range entriesOf(t.Body) {
-			o.entries[e.text] = true
+			o.entries[e.text]++
 		}
-		old[identityOf(t)] = o
+		for _, id := range identitiesOf(t) {
+			if _, taken := old[id]; !taken {
+				old[id] = o
+			}
+		}
 	}
 	return old, nil
 }
@@ -313,38 +355,52 @@ func collectEvents(root string, q eventQuery, now time.Time) ([]event, error) {
 	tickets := scopeTickets(root)
 	_, sharing := sharingScope(root)
 
-	var old map[string]oldTicket
+	var old map[string]*oldTicket
 	if q.rev != "" {
 		var err error
 		if old, err = ticketsAt(root, q.rev); err != nil {
 			return nil, err
 		}
 	}
+	visibilityOfTicket := func(t *task.Task) string {
+		if !sharing {
+			return ""
+		}
+		return visibilityOf(root, t.Path)
+	}
 
 	var events []event
-	present := map[string]bool{}
+	var considered []*task.Task // the tickets this query is about
 	for _, t := range tickets {
-		present[identityOf(t)] = true
 		private := sharing && isPrivatePath(root, t.Path)
-		visibility := ""
-		if sharing {
-			visibility = visibilityOf(root, t.Path)
-		}
-		var was oldTicket
-		known := false
+		visibility := visibilityOfTicket(t)
+		var was *oldTicket
 		if q.rev != "" {
+			for _, id := range identitiesOf(t) {
+				if o, ok := old[id]; ok {
+					was = o
+					o.claimed = true
+					break
+				}
+			}
 			// a private ticket is not in any commit, so there is nothing to
-			// compare it with: --rev is about what git carried
+			// compare it with: --rev is about what git carried. (One that
+			// was shared at REV and has been made private since is claimed
+			// above, so it is not reported as removed either.)
 			if private {
 				continue
 			}
-			was, known = old[identityOf(t)]
 		}
+		considered = append(considered, t)
 
+		seen := map[string]int{}
 		found := 0
 		for _, e := range entriesOf(t.Body) {
-			if q.rev != "" && known && was.entries[e.text] {
-				continue
+			if was != nil {
+				seen[e.text]++
+				if seen[e.text] <= was.entries[e.text] {
+					continue
+				}
 			}
 			if !q.since.IsZero() && e.at.Before(q.since) {
 				continue
@@ -357,16 +413,12 @@ func collectEvents(root string, q eventQuery, now time.Time) ([]event, error) {
 
 		// a change no line accounts for: tags, a hand edit, an older pin
 		if found == 0 {
-			changed := false
-			switch {
-			case q.rev != "" && known:
+			changed := true
+			if was != nil {
+				changed = false
 				if cur, err := os.ReadFile(t.Path); err == nil {
 					changed = strings.ReplaceAll(string(cur), "\r\n", "\n") != strings.ReplaceAll(was.raw, "\r\n", "\n")
 				}
-			case q.rev != "":
-				changed = true // new since REV and without a single stamped line
-			default:
-				changed = true
 			}
 			if changed && (q.since.IsZero() || !t.UpdatedAt.Before(q.since)) {
 				ev := baseEvent(t)
@@ -378,15 +430,21 @@ func collectEvents(root string, q eventQuery, now time.Time) ([]event, error) {
 	}
 
 	if q.rev != "" && (q.since.IsZero() || !now.Before(q.since)) {
-		var gone []string
-		for id := range old {
-			if !present[id] {
-				gone = append(gone, id)
+		var gone []*oldTicket
+		listed := map[*oldTicket]bool{}
+		for _, o := range old {
+			if !o.claimed && !listed[o] {
+				listed[o] = true
+				gone = append(gone, o)
 			}
 		}
-		sort.Strings(gone)
-		for _, id := range gone {
-			ev := baseEvent(old[id].task)
+		sort.Slice(gone, func(i, j int) bool { return gone[i].task.Path < gone[j].task.Path })
+		for _, o := range gone {
+			ev := baseEvent(o.task)
+			if o.task.LocalNumber {
+				// the number was this checkout's; the index may still hold it
+				ev.ID = scopeIndex(root).byKey[strings.ToLower(o.task.Key)]
+			}
 			ev.Path = ""
 			ev.Time, ev.Kind = now, "removed"
 			ev.Message = "Was in " + q.rev + " and is not in this checkout"
@@ -394,13 +452,36 @@ func collectEvents(root string, q eventQuery, now time.Time) ([]event, error) {
 		}
 	}
 
-	events = append(events, unblockedBy(tickets, events)...)
+	for _, ev := range unblockedBy(tickets, considered, events) {
+		if t := ticketAt(considered, ev.Path); t != nil {
+			ev.Visibility = visibilityOfTicket(t)
+		}
+		events = append(events, ev)
+	}
 
+	// Stamps are whole seconds, so ties are common. Within one ticket and
+	// one second: its creation first, then the other log lines, then notes
+	// (a note is typed after the command that made the ticket or moved it),
+	// then what was worked out from them.
+	rank := func(ev event) int {
+		switch ev.Kind {
+		case "created":
+			return 0
+		case "note":
+			return 2
+		case "unblocked", "edited", "removed":
+			return 3
+		}
+		return 1
+	}
 	sort.SliceStable(events, func(i, j int) bool {
 		if !events[i].Time.Equal(events[j].Time) {
 			return events[i].Time.Before(events[j].Time)
 		}
-		return events[i].ID < events[j].ID
+		if events[i].ID != events[j].ID {
+			return events[i].ID < events[j].ID
+		}
+		return rank(events[i]) < rank(events[j])
 	})
 
 	me := actorName(currentActor())
@@ -426,10 +507,25 @@ func collectEvents(root string, q eventQuery, now time.Time) ([]event, error) {
 	return kept, nil
 }
 
+func ticketAt(tickets []*task.Task, path string) *task.Task {
+	for _, t := range tickets {
+		if t.Path == path {
+			return t
+		}
+	}
+	return nil
+}
+
 // unblockedBy derives the events no log line records: a ticket that was
 // waiting became ready because the last ticket it depends on was finished
 // within the window. It is stamped with that finish, and named for it.
-func unblockedBy(tickets []*task.Task, events []event) []event {
+//
+// all is every ticket of the scope (a dependency may be private); waiting is
+// the tickets that may be reported. A ticket is reported only if it can in
+// fact be started (TODO or BEGUN: a blocked or deferred one is not "ready"),
+// and only if it existed when the dependency was finished: one created
+// afterwards was never waiting.
+func unblockedBy(tickets, waiting []*task.Task, events []event) []event {
 	catalog, err := loadStateCatalog()
 	if err != nil {
 		return nil
@@ -452,8 +548,11 @@ func unblockedBy(tickets []*task.Task, events []event) []event {
 		return nil
 	}
 	var out []event
-	for _, t := range tickets {
-		if len(t.DepNumbers) == 0 || canonicalizeState(catalog, t.State) == "DONE" || !isTaskReady(t, byID, catalog) {
+	for _, t := range waiting {
+		if len(t.DepNumbers) == 0 || !isTaskReady(t, byID, catalog) {
+			continue
+		}
+		if state := canonicalizeState(catalog, t.State); state != "TODO" && state != "BEGUN" {
 			continue
 		}
 		var last *event
@@ -463,7 +562,7 @@ func unblockedBy(tickets []*task.Task, events []event) []event {
 				last = &e
 			}
 		}
-		if last == nil {
+		if last == nil || !t.CreatedAt.Before(last.Time.Add(time.Second)) {
 			continue
 		}
 		ev := baseEvent(t)
@@ -489,6 +588,10 @@ type eventsReply struct {
 
 func summaryOf(ev event) string {
 	switch {
+	case ev.Kind == "priority" && ev.From == "":
+		return "set to " + ev.To
+	case ev.Kind == "priority" && ev.To == "":
+		return "cleared (was " + ev.From + ")"
 	case ev.Kind == "state" || ev.Kind == "priority":
 		return ev.From + " -> " + ev.To
 	case ev.Kind == "assigned" && ev.To == "":
@@ -559,6 +662,9 @@ func newEventsCmd() *cobra.Command {
 					failf("%v\n", err)
 					return
 				}
+				// log stamps are whole seconds: a cutoff inside a second
+				// would leave out the lines written earlier in it
+				q.since = q.since.Truncate(time.Second)
 			}
 			if mine {
 				q.assignee = actorName(currentActor())
@@ -583,6 +689,10 @@ func newEventsCmd() *cobra.Command {
 						return
 					}
 					q.kinds[k] = true
+				}
+				if len(q.kinds) == 0 {
+					failf("--kind names no kind; the kinds are: %s\n", strings.Join(eventKinds, ", "))
+					return
 				}
 			}
 
@@ -632,8 +742,12 @@ func newEventsCmd() *cobra.Command {
 				if ev.Actor != "" {
 					who = "  [" + ev.Actor + "]"
 				}
-				line := fmt.Sprintf("%s  #%-*d  %-9s  %s%s  | %s",
-					ev.Time.Local().Format("2006-01-02 15:04"), idWidth, ev.ID, ev.Kind, summaryOf(ev), who,
+				ref := fmt.Sprintf("#%-*d", idWidth, ev.ID)
+				if ev.ID == 0 && ev.Key != "" {
+					ref = ev.Key // gone from this checkout, and its number with it
+				}
+				line := fmt.Sprintf("%s  %s  %-9s  %s%s  | %s",
+					ev.Time.Local().Format("2006-01-02 15:04"), ref, ev.Kind, summaryOf(ev), who,
 					truncateWithEllipsis(ev.Title, 48))
 				fmt.Println(stripControl(strings.ReplaceAll(line, "\n", " ")))
 			}
