@@ -23,6 +23,7 @@ Every fixture is synthetic. Standard library only.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -716,6 +717,11 @@ def pr_triage(w, r, check):
 # ---------------------------------------------------------------- driver
 
 def ensure_scratch(repo):
+    # the remote is always git@github.com:OWNER/REPO, so the check must be of
+    # that same repository: one owner, one name, and gh held to github.com
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+", repo) or repo.endswith(".git"):
+        sys.exit(f"--github takes OWNER/REPO, not {repo!r}")
+    os.environ["GH_HOST"] = "github.com"
     p = subprocess.run(["gh", "repo", "view", repo, "--json", "description,isPrivate"],
                        capture_output=True, text=True)
     if p.returncode != 0:

@@ -336,7 +336,20 @@ func hookScript(pinPath, name string) string {
 		"if [ -z \"$PIN\" ]; then\n" +
 		missing +
 		"fi\n" +
-		"PIN_HOOK=" + name + " exec \"$PIN\" " + hook.args + "\n"
+		hookTail(hook)
+}
+
+// hookTail is the line that runs pin. pre-push only warns, so nothing pin
+// does there may stop the push: not an older pin that has no such command
+// (the recorded binary gone, PATH's one found instead), not a crash. The
+// post-* hooks may exec: git ignores how they exit.
+func hookTail(hook pinHook) string {
+	if hook.name == "pre-push" {
+		// what pin says is shown only if pin succeeded: an older pin's error
+		// about a command it does not have is noise in the middle of a push
+		return "out=$(PIN_HOOK=" + hook.name + " \"$PIN\" " + hook.args + " 2>&1) && [ -n \"$out\" ] && printf '%s\\n' \"$out\" >&2\nexit 0\n"
+	}
+	return "PIN_HOOK=" + hook.name + " exec \"$PIN\" " + hook.args + "\n"
 }
 
 func shellQuote(s string) string {

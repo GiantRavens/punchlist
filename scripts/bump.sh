@@ -10,7 +10,7 @@ set -euo pipefail
 #   scripts/bump.sh patch       1.3.10 -> 1.3.11   (also: minor, major)
 #   scripts/bump.sh 1.4.0       exactly that
 #
-#   --dry-run    say what would change; change nothing, run nothing
+#   --dry-run    say what would change; change nothing, run no tests (it still asks origin about the tag)
 #   --no-test    skip the tests and the end-to-end check
 #   --commit     commit VERSION and CHANGELOG.md as "Release X.Y.Z"
 #
@@ -63,15 +63,26 @@ higher="$(printf '%s\n%s\n' "$current" "$new" | sort -t. -k1,1n -k2,2n -k3,3n | 
 
 tag="v${new}"
 git rev-parse -q --verify "refs/tags/${tag}" >/dev/null && die "tag ${tag} already exists"
-if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
-  die "tag ${tag} already exists on origin"
-fi
+# ls-remote --exit-code: 0 the tag is there, 2 it is not, anything else origin did not answer
+set +e
+git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1
+remote_tag=$?
+set -e
+case "$remote_tag" in
+  0) die "tag ${tag} already exists on origin" ;;
+  2) ;;
+  *) echo "warning: could not ask origin whether ${tag} exists (offline, or no origin); the release workflow skips a version that is already tagged" >&2 ;;
+esac
 
 # the changelog section: "## X.Y.Z" or "## X.Y.Z (unreleased)", with a body
 heading="$(grep -E "^## ${new//./\\.}( \(unreleased\))?$" CHANGELOG.md || true)"
-[[ -n "$heading" ]] || die "CHANGELOG.md has no '## ${new}' section; write it first (it becomes the release notes)"
+if [[ -z "$heading" ]]; then
+  near="$(grep -nE "^##[[:space:]]+${new//./\\.}([^0-9.]|$)" CHANGELOG.md | head -1 || true)"
+  [[ -z "$near" ]] || die "CHANGELOG.md line ${near%%:*} looks like the ${new} heading but is not exactly '## ${new}' or '## ${new} (unreleased)' (trailing spaces, or Windows line ends?)"
+  die "CHANGELOG.md has no '## ${new}' section; write it first (it becomes the release notes)"
+fi
 [[ "$(wc -l <<<"$heading" | tr -d ' ')" == 1 ]] || die "CHANGELOG.md has more than one section for ${new}"
-body_lines="$(awk -v h="$heading" '$0==h{f=1;next} /^## /{f=0} f && NF' CHANGELOG.md | wc -l | tr -d ' ')"
+body_lines="$(awk -v h="$heading" '$0==h{f=1;next} /^## /{f=0} f && NF && !/^#/' CHANGELOG.md | wc -l | tr -d ' ')"
 [[ "$body_lines" -gt 0 ]] || die "the '${heading}' section of CHANGELOG.md is empty"
 others="$(grep -E '^## [0-9]+\.[0-9]+\.[0-9]+ \(unreleased\)$' CHANGELOG.md | grep -vxF "$heading" || true)"
 [[ -z "$others" ]] || die "CHANGELOG.md still marks another version unreleased: ${others}"
@@ -106,11 +117,12 @@ if ! $no_test; then
   python3 scripts/e2e_collab.py >/dev/null || die "scripts/e2e_collab.py fails (run it to see); nothing changed"
 fi
 
-printf '%s\n' "$new" > VERSION
+# the changelog first, checked, then VERSION: a failure leaves VERSION alone
 if [[ "$heading" != "## ${new}" ]]; then
   HEADING="$heading" NEW="## ${new}" perl -pi -e 'chomp(my $l = $_); $_ = "$ENV{NEW}\n" if $l eq $ENV{HEADING}' CHANGELOG.md
 fi
-grep -qx "## ${new}" CHANGELOG.md || die "CHANGELOG.md did not take the '## ${new}' heading"
+grep -qx "## ${new}" CHANGELOG.md || die "CHANGELOG.md did not take the '## ${new}' heading; VERSION is unchanged"
+printf '%s\n' "$new" > VERSION
 
 if $commit; then
   git add VERSION CHANGELOG.md
