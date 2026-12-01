@@ -47,6 +47,11 @@ func DefaultStates() []StateConfig {
 			TuiHotkey: "f",
 		},
 		{
+			Name:      "PROPOSED",
+			Aliases:   []string{"proposed", "PROPOSE", "propose"},
+			TuiHotkey: "p",
+		},
+		{
 			Name:      "DEFER",
 			Aliases:   []string{"defer"},
 			TuiHotkey: "z",
@@ -110,6 +115,31 @@ func BuildStateCatalog(cfg *Config) (*StateCatalog, error) {
 			}
 			stateByToken[aliasKey] = name
 		}
+	}
+
+	// PROPOSED is built in (pin #63). A scope whose config.yaml lists its
+	// states was written before the state existed, and triage must not need
+	// that file rewritten: older pins rewrite it from a struct. So the state
+	// is added here when nothing in the config claims the name. It takes the
+	// aliases and the hotkey only where they are free.
+	if _, claimed := stateByToken["PROPOSED"]; !claimed {
+		builtin := StateConfig{Name: "PROPOSED"}
+		stateNames["PROPOSED"] = struct{}{}
+		stateByToken["PROPOSED"] = "PROPOSED"
+		if _, taken := stateByToken["PROPOSE"]; !taken {
+			builtin.Aliases = []string{"proposed", "PROPOSE", "propose"}
+			stateByToken["PROPOSE"] = "PROPOSED"
+		}
+		hotkeyFree := true
+		for _, st := range states {
+			if strings.TrimSpace(st.TuiHotkey) == "p" {
+				hotkeyFree = false
+			}
+		}
+		if hotkeyFree {
+			builtin.TuiHotkey = "p"
+		}
+		states = append(append([]StateConfig(nil), states...), builtin)
 	}
 
 	normalizedOrder := normalizeOrder(order, stateByToken)

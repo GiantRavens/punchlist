@@ -756,6 +756,9 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 	if merged.Key == "" {
 		merged.Key = second.Key
 	}
+	if merged.From == "" {
+		merged.From = second.From // set at creation and never changed
+	}
 	if merged.LegacyID == 0 {
 		merged.LegacyID = second.LegacyID
 	}

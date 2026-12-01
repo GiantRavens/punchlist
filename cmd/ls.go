@@ -257,6 +257,11 @@ func newLsCmd() *cobra.Command {
 				taskMap := buildTaskMap(tasksPath)
 				var ready []*task.Task
 				for _, t := range tasks {
+					// a ticket nobody has accepted is not ready, whatever
+					// its dependencies say (pin #63)
+					if stateRole(stateCatalog, t.State) == "PROPOSED" {
+						continue
+					}
 					if isTaskReady(t, taskMap, stateCatalog) {
 						ready = append(ready, t)
 					}

@@ -68,6 +68,20 @@ func newDepsCmd() *cobra.Command {
 					fmt.Printf("  %d: %s - %s\n", dep.ID, dep.State, dep.Title)
 				}
 			}
+
+			// provenance (pin #63): where it came from, and what came from it
+			if root, rootErr := punchlistRoot(); rootErr == nil {
+				tickets := scopeTickets(root)
+				if t.From != "" {
+					fmt.Printf("\nFound while working on:\n  %s\n", stripControl(describeFrom(tickets, t.From)))
+				}
+				if spawned := spawnedBy(tickets, t); len(spawned) > 0 {
+					fmt.Printf("\nSpawned:\n")
+					for _, s := range spawned {
+						fmt.Println(stripControl(fmt.Sprintf("  %d: %s - %s", s.ID, s.State, s.Title)))
+					}
+				}
+			}
 		},
 	}
 }
