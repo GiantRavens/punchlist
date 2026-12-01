@@ -668,8 +668,16 @@ def pr_conflict(w, r, check):
         "The merge driver lives in each clone, so the forge merges tickets as plain text.")
     # the way through: merge main into the branch locally, where the driver runs
     carol.git("fetch", "-q", "origin")
+    code, out, _ = carol.pin("mergeable", "--json", ok=None)
+    named = [t.get("key") for t in json.loads(out).get("tickets") or []]
+    check(code == 1 and named == [k], f"pin mergeable names the ticket before GitHub is asked ({named})")
+    (carol.path / "carol.txt").write_text("more work\n")
+    carol.commit("more of carol's work")
+    _, _, err = carol.push("carol-work")
+    check("git merge origin/main" in err, "a push from the branch prints the warning and the way through")
     code, out, err = carol.git("merge", "-q", "origin/main", "-m", "Merge main", ok=None)
     check(code == 0, "merging main into the branch locally goes through, with the driver" + ("" if code == 0 else f": {out}{err}"))
+    check(carol.pin("mergeable", ok=None)[0] == 0, "pin mergeable then has nothing to settle")
     carol.push("carol-work")
     state = mergeable(w, urls["carol"], want="MERGEABLE")
     check(state == "MERGEABLE", f"after that push the second pull request is mergeable ({state})")

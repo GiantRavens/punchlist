@@ -132,6 +132,7 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newTriageCmd())
 	cmd.AddCommand(newSetCmd())
 	cmd.AddCommand(newRetitleCmd())
+	cmd.AddCommand(newMergeableCmd())
 	cmd.AddCommand(newProposeCmd())
 
 	// keep completion available but hidden from help
