@@ -176,6 +176,10 @@ func Execute() {
 
 	// run cobra command execution
 	if err := root.Execute(); err != nil {
+		// cobra skips PersistentPostRun when a command returns an error, so
+		// the lock taken in the pre-run would be left on disk and every
+		// later write would time out on it
+		releaseCommandWriteLock(nil, nil)
 		if printNotPunchlistError(err) {
 			os.Exit(1)
 		}

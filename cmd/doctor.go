@@ -121,11 +121,6 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	allIDs := map[int]struct{}{}
 	maxID := 0
 
-	type checkedTask struct {
-		path string
-		rel  string
-		tsk  *task.Task
-	}
 	var tasks []checkedTask
 
 	err = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, err error) error {
@@ -200,6 +195,53 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		}
 	}
 
+	// a numbered file beside the key-named file of the same task
+	staleTwin := map[string]string{}
+	migratedByLegacy := map[int]checkedTask{}
+	for _, ct := range tasks {
+		if ct.tsk.LocalNumber && ct.tsk.LegacyID > 0 && ct.tsk.Key != "" {
+			migratedByLegacy[ct.tsk.LegacyID] = ct
+		}
+	}
+	for _, ct := range tasks {
+		if n := leadingTaskID(filepath.Base(ct.path)); n > 0 {
+			if twin, ok := migratedByLegacy[n]; ok && sameLegacyTask(ct.path, strings.ToLower(twin.tsk.Key)) {
+				staleTwin[ct.path] = twin.rel
+			}
+		}
+	}
+
+	// legacy numbers (pin #59): two migrated tasks that both claim one old
+	// number. One keeps it; the other is named so nobody trusts the number.
+	legacyClaims := map[int][]checkedTask{}
+	for _, ct := range tasks {
+		if ct.tsk.LocalNumber && ct.tsk.LegacyID > 0 {
+			legacyClaims[ct.tsk.LegacyID] = append(legacyClaims[ct.tsk.LegacyID], ct)
+		}
+	}
+	for n, group := range legacyClaims {
+		if len(group) < 2 {
+			continue
+		}
+		keeper, why := legacyKeeper(group)
+		for _, ct := range group {
+			if ct.path == keeper.path {
+				continue
+			}
+			here := fmt.Sprintf("in this checkout %d is %s", n, keeper.rel)
+			if ct.tsk.ID == n {
+				// the index seated the other one first and numbers never
+				// change, so this checkout disagrees with a fresh clone
+				here = fmt.Sprintf("this checkout already uses %d for this task, so the number means different tasks in different checkouts", n)
+			}
+			report.Findings = append(report.Findings, doctorFinding{
+				File: ct.rel, ID: ct.tsk.ID, Check: "duplicate_legacy_id", Severity: "warning",
+				Detail: fmt.Sprintf("legacy number %d is also claimed by %s, which keeps it (%s); %s. Refer to both by key (this one is %s). `pin renumber --collisions` drops the claim from this task",
+					n, keeper.rel, why, here, strings.ToLower(ct.tsk.Key)),
+			})
+		}
+	}
+
 	keysSeen := map[string]string{}
 	keysOn := keysEnabled(root)
 	// keys_since is the only date that means "minting began". The age of the
@@ -223,10 +265,16 @@ func runDoctor(fix bool) (*doctorReport, error) {
 				flag("id_mismatch", "error", fmt.Sprintf("filename id %d != frontmatter id %d", fnID, t.ID), false)
 			}
 		}
-		if prev, dup := idsSeen[t.ID]; dup {
+		if twin, isTwin := staleTwin[ct.path]; isTwin {
+			// not a second task: the old-name copy of one already migrated
+			flag("stale_numbered_copy", "error", fmt.Sprintf("this is the pre-migration copy of %s (the migration was partly undone, most likely by git); decide which copy is current and remove the other", twin), false)
+		} else if prev, dup := idsSeen[t.ID]; dup {
 			flag("duplicate_id", "error", fmt.Sprintf("id %d also used by %s (repair: pin renumber --collisions)", t.ID, prev), false)
 		} else {
 			idsSeen[t.ID] = ct.rel
+		}
+		if t.LocalNumber && t.LegacyID > 0 && t.ID > 0 && t.ID != t.LegacyID {
+			flag("legacy_number_moved", "info", fmt.Sprintf("this task was number %d before the migration and is number %d in this checkout; an old reference to %d means this task, so find it by key (%s)", t.LegacyID, t.ID, t.LegacyID, strings.ToLower(t.Key)), false)
 		}
 
 		if head := strings.ToLower(strings.SplitN(filepath.Base(ct.path), "-", 2)[0]); leadingTaskID(filepath.Base(ct.path)) == 0 && isKeyShaped(head) && len(head) >= keyLength && t.Key != "" && head != strings.ToLower(t.Key) {
@@ -244,7 +292,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 				keysSeen[key] = ct.rel
 			}
 		case keysOn && !keysBegan.IsZero() && t.CreatedAt.After(keysBegan):
-			flag("key_missing", "warning", "no key, though this scope was already minting keys when the task was created; a pin older than 1.4.0 is creating tasks here or stripping keys on rewrite", false)
+			flag("key_missing", "warning", "no key, though this scope was already minting keys when the task was created; a pin older than 1.4.0 is creating tasks here or stripping keys on rewrite (`pin keys --apply` gives it its key back)", false)
 		}
 
 		if _, known := catalog.Resolve(string(t.State)); !known {
@@ -544,4 +592,63 @@ func printDoctorReport(report *doctorReport, fixed bool) {
 	if len(report.Findings) == 0 {
 		fmt.Println("  all clean")
 	}
+}
+
+// legacyKeeper decides which of several tasks claiming one legacy number
+// keeps it: the oldest, and between two of one age the lower key. The rule
+// reads only what is in the files, so every checkout names the same keeper
+// at every moment. (Which claimant is "on the default branch" was tried and
+// dropped: it changes when a merge is pushed and fetched.)
+func legacyKeeper(group []checkedTask) (checkedTask, string) {
+	sorted := append([]checkedTask(nil), group...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].tsk.CreatedAt.Equal(sorted[j].tsk.CreatedAt) {
+			return sorted[i].tsk.CreatedAt.Before(sorted[j].tsk.CreatedAt)
+		}
+		return strings.ToLower(sorted[i].tsk.Key) < strings.ToLower(sorted[j].tsk.Key)
+	})
+	return sorted[0], "it is the older task"
+}
+
+// checkedTask is one task file as doctor read it.
+type checkedTask struct {
+	path string
+	rel  string
+	tsk  *task.Task
+}
+
+// legacyClaimGroups finds every legacy number claimed by more than one
+// migrated task in the scope, each group with its keeper first.
+func legacyClaimGroups(root string) [][]checkedTask {
+	claims := map[int][]checkedTask{}
+	for _, f := range listTaskFiles(root) {
+		t, err := loadTask(f)
+		if err != nil || !t.LocalNumber || t.LegacyID <= 0 {
+			continue
+		}
+		rel, relErr := filepath.Rel(root, f)
+		if relErr != nil {
+			rel = f
+		}
+		claims[t.LegacyID] = append(claims[t.LegacyID], checkedTask{path: f, rel: rel, tsk: t})
+	}
+	nums := make([]int, 0, len(claims))
+	for n, g := range claims {
+		if len(g) > 1 {
+			nums = append(nums, n)
+		}
+	}
+	sort.Ints(nums)
+	var groups [][]checkedTask
+	for _, n := range nums {
+		keeper, _ := legacyKeeper(claims[n])
+		group := []checkedTask{keeper}
+		for _, ct := range claims[n] {
+			if ct.path != keeper.path {
+				group = append(group, ct)
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups
 }
