@@ -16,24 +16,28 @@ import (
 // and before this command a ticket whose scope had moved was re-filed
 // instead. It is also the way out when the credential scan flags a title.
 
-// setH1 replaces the body's first top-level heading, or adds one.
-func setH1(body, title string) string {
-	lines := strings.Split(body, "\n")
-	inFence := false
+// titleHeading finds the body's title: a "# " line that is the first thing
+// in it. A "# " line further down, under a description, is the author's own
+// heading and not the title.
+func titleHeading(body string) (index int, lines []string) {
+	lines = strings.Split(body, "\n")
 	for i, line := range lines {
-		if fenceLine(line) {
-			inFence = !inFence
-		}
-		if inFence {
+		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if strings.HasPrefix(line, "## ") {
-			break // sections begin: there was no H1 above them
-		}
 		if strings.HasPrefix(line, "# ") {
-			lines[i] = "# " + title
-			return strings.Join(lines, "\n")
+			return i, lines
 		}
+		break
+	}
+	return -1, lines
+}
+
+// setH1 replaces the body's title heading, or puts one on top.
+func setH1(body, title string) string {
+	if i, lines := titleHeading(body); i >= 0 {
+		lines[i] = "# " + title
+		return strings.Join(lines, "\n")
 	}
 	return joinBlocks("# "+title, body)
 }
@@ -54,15 +58,18 @@ func retitledPath(path, title string) string {
 }
 
 func newRetitleCmd() *cobra.Command {
-	var keepFile bool
+	var keepFile, renameFile bool
 	cmd := &cobra.Command{
 		Use:   "retitle [id] [new title]",
 		Short: "Change a ticket's title: frontmatter, heading and file name together",
 		Long: "Gives a ticket a new title. The frontmatter title, the H1 of the body and the file name are\n" +
 			"changed together, and the change is logged with the old title. The ticket keeps its number,\n" +
 			"its key, and everything else.\n\n" +
-			"The file is renamed to match (its leading number or key stays), so in a git repo the next\n" +
-			"commit shows a rename. --keep-file leaves the file name alone.",
+			"The file is renamed to match (its leading number or key stays), except for a ticket that\n" +
+			"travels with the repo: there the file keeps its name. git follows a ticket by its path, and a\n" +
+			"rename on one branch with an edit on another leaves the ticket in two files. --rename-file\n" +
+			"renames it anyway (do it when nobody else has the ticket open on a branch); --keep-file never\n" +
+			"renames.",
 		Args: cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			id, err := resolveTaskRef(args[0])
@@ -95,15 +102,26 @@ func newRetitleCmd() *cobra.Command {
 			cfg, _ := config.LoadConfig()
 			title := truncateWithEllipsis(full, titleMaxLenFromConfig(cfg))
 			old := t.Title
+			if keepFile && renameFile {
+				failf("--keep-file and --rename-file cannot both be given\n")
+				return
+			}
 			newPath := taskPath
-			if !keepFile {
+			stays := travels(taskPath) && !renameFile
+			if !keepFile && !stays {
 				newPath = retitledPath(taskPath, title)
 			}
-			if title == old && newPath == taskPath && strings.Contains(t.Body, "# "+full) {
+			headed := false
+			if i, lines := titleHeading(t.Body); i >= 0 {
+				headed = lines[i] == "# "+full
+			}
+			if title == old && newPath == taskPath && headed {
 				fmt.Printf("Task %d already has that title\n", id)
 				return
 			}
-			if newPath != taskPath {
+			if newPath != taskPath && !strings.EqualFold(newPath, taskPath) {
+				// (a name that differs only in case is this same file on a
+				// disk that ignores case)
 				if _, err := os.Lstat(newPath); err == nil {
 					failf("Cannot rename: %s already exists. Use --keep-file, or pick another title\n", newPath)
 					return
@@ -116,7 +134,10 @@ func newRetitleCmd() *cobra.Command {
 				// the old title is quoted with what the scan flags masked: a
 				// retitle is how a credential leaves a title, and it must
 				// not be copied into the log on its way out
-				addLog(t, fmt.Sprintf("Title changed from %q to %q", redactSecrets(old), title))
+				// the new one too: on a private ticket a title may be given
+				// a credential (with a warning), and the log must not keep
+				// it after a later retitle takes it out
+				addLog(t, fmt.Sprintf("Title changed from %q to %q", redactSecrets(old), redactSecrets(title)))
 			} else {
 				addLog(t, "Title heading and file name brought in line with the title")
 			}
@@ -148,9 +169,12 @@ func newRetitleCmd() *cobra.Command {
 			fmt.Println(stripControl(fmt.Sprintf("Task %d retitled: %s", id, redactSecrets(title))))
 			if newPath != taskPath {
 				fmt.Printf("File: %s\n", newPath)
+			} else if stays && retitledPath(taskPath, title) != taskPath {
+				fmt.Println("The file keeps its name: the ticket travels with the repo, and git follows it by path (--rename-file to rename it anyway).")
 			}
 		},
 	}
 	cmd.Flags().BoolVar(&keepFile, "keep-file", false, "leave the file name as it is")
+	cmd.Flags().BoolVar(&renameFile, "rename-file", false, "rename the file of a ticket that travels with the repo too")
 	return cmd
 }
