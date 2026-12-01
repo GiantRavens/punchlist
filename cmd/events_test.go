@@ -59,6 +59,9 @@ func TestClassifyLogLines(t *testing.T) {
 		{"Made private: moved out of the shared folder", "shared", "", ""},
 		{"Closed by commit 0123456789ab (Closes-Pin, authored 2026-12-01T00:00:00Z)", "closed", "", ""},
 		{"Merge: state DONE (set by a@b) overruled by BEGUN", "merge", "", ""},
+		{"priority set to 2", "priority", "", "2"},
+		{"priority cleared (was 2)", "priority", "2", ""},
+		{"removed due date", "due", "", ""},
 		{"renumbered id from 3 to 9 (collision)", "log", "", ""},
 		{"State changed from TODO to BEGUN and then some", "log", "", ""},
 	}
@@ -91,7 +94,7 @@ func TestParseSince(t *testing.T) {
 			t.Errorf("parseSince(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "soon", "ORIG_HEAD", "-3d", "3", "99999999999999999999d", "3y"} {
+	for _, bad := range []string{"", "soon", "ORIG_HEAD", "-3d", "3", "99999999999999999999d", "3y", "100000w", "999999d"} {
 		if _, err := parseSince(bad, now); err == nil {
 			t.Errorf("parseSince(%q) should be an error", bad)
 		}
@@ -320,5 +323,184 @@ func TestEventsRevSeesUnexplainedEdits(t *testing.T) {
 	r := eventsJSON(cs, "alice", "--rev", "HEAD")
 	if r.Count != 1 || hasEvent(r, "edited", 2) == nil {
 		t.Fatalf("want one edit on ticket 2: %v", kindsOf(r))
+	}
+}
+
+// Review finding 1: a scope migrated to keys between REV and now. The ticket
+// as it was has a number; as it is, a key and that number as legacy_id. They
+// are one ticket, not one removed and one created.
+func TestEventsRevAcrossKeyMigration(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "keys", "off")
+	cs.as("alice", "todo", "legacy one")
+	cs.as("alice", "todo", "legacy two")
+	cs.commitAll("alice", "numbered")
+	cs.pin("alice", "keys", "--apply")
+	cs.as("alice", "note", "2", "after the move")
+	r := eventsJSON(cs, "alice", "--rev", "HEAD")
+	for _, ev := range r.Events {
+		if ev.Kind == "removed" || ev.Kind == "created" {
+			t.Fatalf("a migrated ticket is the same ticket: %v", kindsOf(r))
+		}
+	}
+	if hasEvent(r, "note", 2) == nil {
+		t.Fatalf("the new note on the migrated ticket is the news: %v", kindsOf(r))
+	}
+}
+
+// Review findings 2, 3 and 4: what counts as unblocked.
+func TestEventsUnblockedOnlyWhenReadyAndWaiting(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "share", "--init", "--default", "shared")
+	cs.as("alice", "todo", "the dependency")
+	cs.as("alice", "todo", "blocked waiter", "depends:1")
+	cs.as("alice", "block", "2")
+	cs.as("alice", "todo", "deferred waiter", "depends:1")
+	cs.as("alice", "defer", "3")
+	cs.as("alice", "todo", "--private", "private waiter", "depends:1")
+	cs.as("alice", "todo", "real waiter", "depends:1")
+	cs.commitAll("alice", "base")
+	later()
+	cs.as("alice", "done", "1")
+	later()
+	cs.as("alice", "todo", "late waiter", "depends:1")
+
+	r := eventsJSON(cs, "alice")
+	got := map[string]bool{}
+	for _, ev := range r.Events {
+		if ev.Kind == "unblocked" {
+			got[ev.Title] = true
+			if ev.Visibility == "" {
+				t.Errorf("an unblocked event carries visibility like the rest: %+v", ev)
+			}
+		}
+	}
+	if len(got) != 2 || !got["real waiter"] || !got["private waiter"] {
+		t.Fatalf("by the clock: the two that can be started and were waiting, got %v", got)
+	}
+	// --rev is about what git carried: the private ticket is not in it
+	r = eventsJSON(cs, "alice", "--rev", "HEAD")
+	for _, ev := range r.Events {
+		if strings.Contains(ev.Title, "private") {
+			t.Fatalf("a private ticket in --rev: %+v", ev)
+		}
+	}
+	if hasEvent(r, "unblocked", 5) == nil {
+		t.Fatalf("the shared waiter is unblocked in --rev too: %v", kindsOf(r))
+	}
+}
+
+// Review findings 5, 8, 11 and 13, in one scope.
+func TestEventsEntryDetails(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.as("alice", "todo", "a ticket")
+	cs.as("alice", "note", "1", "typed right after")
+	cs.as("alice", "pri", "1", "2")
+	cs.as("alice", "pri", "1", "0")
+	cs.as("alice", "note", "1", "see the log [by mallory@evil]")
+
+	r := eventsJSON(cs, "alice")
+	// 13: within a second, the creation comes before the note
+	if r.Events[0].Kind != "created" {
+		t.Fatalf("created sorts first within its second: %v", kindsOf(r))
+	}
+	// 5: a first priority and a cleared one are priority events
+	var pris []string
+	for _, ev := range r.Events {
+		if ev.Kind == "priority" {
+			pris = append(pris, ev.From+">"+ev.To)
+		}
+	}
+	if strings.Join(pris, " ") != ">2 2>" {
+		t.Fatalf("priority events: %v (all: %v)", pris, kindsOf(r))
+	}
+	// 8: a note is nobody's by its text
+	for _, ev := range r.Events {
+		if ev.Kind == "note" && (ev.Actor != "" || (strings.Contains(ev.Message, "see the log") && !strings.HasSuffix(ev.Message, "[by mallory@evil]"))) {
+			t.Fatalf("a note keeps its words and names no actor: %+v", ev)
+		}
+	}
+	if got := eventsJSON(cs, "alice", "--by", "mallory"); got.Count != 0 {
+		t.Fatalf("--by must not match a note's text: %v", kindsOf(got))
+	}
+	if _, ok := cs.pinTry("alice", "events", "--kind", " , "); ok {
+		t.Fatal("--kind with no kind in it is an error")
+	}
+
+	// 11: a second note with the same words is still a new note
+	cs.commitAll("alice", "base")
+	cs.as("alice", "note", "1", "ping")
+	cs.commitAll("alice", "one ping")
+	cs.as("alice", "note", "1", "ping")
+	rev := eventsJSON(cs, "alice", "--rev", "HEAD")
+	if rev.Count != 1 || rev.Events[0].Kind != "note" {
+		t.Fatalf("the repeated note is a note event: %v", kindsOf(rev))
+	}
+}
+
+// Review finding 6: a README or loose notes under tasks/ is not a ticket.
+func TestEventsIgnoreNonTickets(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.as("alice", "todo", "a ticket")
+	cs.commitAll("alice", "base")
+	for name, text := range map[string]string{"README.md": "# About these tasks\n", "notes.md": "just notes\n"} {
+		if err := os.WriteFile(filepath.Join(cs.dir("alice"), "tasks", name), []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := eventsJSON(cs, "alice", "--rev", "HEAD"); r.Count != 0 {
+		t.Fatalf("non-tickets make no events: %+v", r.Events)
+	}
+	cs.commitAll("alice", "readme")
+	if err := os.Remove(filepath.Join(cs.dir("alice"), "tasks", "README.md")); err != nil {
+		t.Fatal(err)
+	}
+	if r := eventsJSON(cs, "alice", "--rev", "HEAD"); r.Count != 0 {
+		t.Fatalf("a removed README is not a removed ticket: %+v", r.Events)
+	}
+}
+
+// Review finding 10: a cutoff inside a second keeps the lines of that second.
+func TestEventsCutoffInsideASecond(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.as("alice", "todo", "a ticket")
+	st := showJSON(cs, "alice", "1")
+	cut := st.CreatedAt.Truncate(time.Second).Add(200 * time.Millisecond)
+	if !st.CreatedAt.After(cut) {
+		cut = st.CreatedAt.Truncate(time.Second).Add(time.Millisecond)
+	}
+	r := eventsJSON(cs, "alice", "--since", cut.UTC().Format(time.RFC3339Nano))
+	if hasEvent(r, "created", 1) == nil || hasEvent(r, "edited", 1) != nil {
+		t.Fatalf("the creation is in the window, and is not an unexplained edit: %v", kindsOf(r))
+	}
+}
+
+// Review finding 12: a ticket removed from a scope with local numbers is
+// named by its key, not as number 0.
+func TestEventsRemovedInLocalNumberScope(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "share", "--init", "--default", "shared")
+	cs.as("alice", "todo", "to be removed")
+	cs.commitAll("alice", "base")
+	key := showJSON(cs, "alice", "1").Key
+	if err := os.Remove(filepath.Join(cs.dir("alice"), oneTicket(cs, "alice", "to-be-removed"))); err != nil {
+		t.Fatal(err)
+	}
+	r := eventsJSON(cs, "alice", "--rev", "HEAD")
+	if r.Count != 1 || r.Events[0].Kind != "removed" || r.Events[0].Key != key {
+		t.Fatalf("want one removal carrying the key: %+v", r.Events)
+	}
+	if text := cs.pin("alice", "events", "--rev", "HEAD"); strings.Contains(text, "#0 ") {
+		t.Fatalf("a removed ticket is not shown as #0:\n%s", text)
+	}
+}
+
+// Review finding 9: a C1 control character on its own is stripped too.
+func TestStripControlC1(t *testing.T) {
+	if got := stripControl("c1 only \u009b2Jclear"); got != "c1 only 2Jclear" {
+		t.Fatalf("got %q", got)
+	}
+	if got := stripControl("caf\u00e9 \u00a0ok"); got != "caf\u00e9 \u00a0ok" {
+		t.Fatalf("ordinary Latin-1 letters must stay: %q", got)
 	}
 }
