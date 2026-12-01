@@ -568,6 +568,16 @@ pin close-merged       # by hand: close what the last commits on the default bra
 
 With `pin hooks install`, a number in either trailer is rewritten to the ticket's key before the commit is recorded, and a number that names no ticket stops the commit. When a commit with `Closes-Pin` arrives on the default branch (a merge, a pull, a fast-forward, a commit made there), the ticket moves to DONE with the commit in its log. On any other branch nothing happens: a branch is a proposal. The ticket change is left in your working tree to commit. A ticket you reopen is not closed again by the same commit.
 
+**Private notes on a shared ticket.** Sharing is all or nothing by location, so one sensitive detail would otherwise force a whole ticket private.
+
+```bash
+pin note --private 12 "the bucket is acme-staging-7 on the internal account"
+pin show 12                    # private notes print in a section of their own
+pin note ls --private 12       # numbered;  pin note rm --private 12 1  removes one
+```
+
+A private note is never written into the ticket. It goes to `tasks/private/notes/<key>.notes`, which git ignores and the commit guard refuses, and it is attached to the ticket by its key, so it stays with the ticket through `pin share`, `pin private`, a rename and a merge. Another clone sees the ticket without it. `pin ls` marks a ticket that has private notes, `--json` carries them as `private_notes` (and `has_private_notes` in a list), and `pin doctor` reports notes whose ticket is gone. It is for the detail that should not travel, an internal host or a customer's name; a credential still belongs in neither kind of note.
+
 **Credentials.** A credential does not belong in a ticket, private or shared: write where it lives (the vault path, the secret's name), not the value. Because `pin share` moves a ticket's whole history, pin checks what the ticket holds before it leaves. `pin share` refuses a ticket that holds a private key, a cloud or service token (AWS, GitHub, GitLab, Slack, Stripe, Google, npm, Hugging Face, Telegram, `sk-` keys), a JSON web token, a bearer token, or a password or secret in a URL. It names the ticket, the line and the kind, and never prints the text. `pin doctor --staged` runs the same patterns over the ticket content a commit or merge would carry, read from the index, and `pin doctor` reports `credential_in_shared_ticket`. A title makes the file name, so a credential in a title is in the path as well: pin then leaves the slug out of what it prints, and the ticket needs a new title and file name before it can be shared.
 
 If a flagged line is not a credential, `pin share ID --allow-flagged` shares that one ticket (or, for a ticket already shared, records the decision in place). The override is written to the ticket's log with who made it, and it covers only the text that was looked at: a credential added later is flagged again.

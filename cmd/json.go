@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"punchlist/task"
+	"strings"
 	"time"
 )
 
@@ -39,6 +40,8 @@ type taskListView struct {
 	Path          string                 `json:"path"`
 	// Visibility is "private" or "shared" in a sharing scope, absent elsewhere
 	Visibility string `json:"visibility,omitempty"`
+	// HasPrivateNotes marks a ticket with notes kept off it (pin #67)
+	HasPrivateNotes bool `json:"has_private_notes,omitempty"`
 }
 
 // taskShowView is the enriched JSON representation for show output
@@ -46,6 +49,9 @@ type taskShowView struct {
 	task.Task
 	Acceptance []AcceptanceItem `json:"acceptance,omitempty"`
 	Visibility string           `json:"visibility,omitempty"`
+	// PrivateNotes are the notes kept off the ticket (pin #67). They are
+	// this machine's; another clone's output does not have them.
+	PrivateNotes []string `json:"private_notes,omitempty"`
 }
 
 // scopeVisibility returns a lookup from task path to "private"/"shared" for
@@ -64,6 +70,10 @@ func scopeVisibility() func(path string) string {
 // marshalTaskList outputs a JSON array of tasks in compact format (no body)
 func marshalTaskList(tasks []*task.Task) error {
 	vis := scopeVisibility()
+	noted := map[string]bool{}
+	if root, err := punchlistRoot(); err == nil && vis != nil {
+		noted = privateNoteKeys(root)
+	}
 	views := make([]taskListView, len(tasks))
 	for i, t := range tasks {
 		views[i] = taskListView{
@@ -89,6 +99,7 @@ func marshalTaskList(tasks []*task.Task) error {
 		if vis != nil {
 			views[i].Visibility = vis(t.Path)
 		}
+		views[i].HasPrivateNotes = t.Key != "" && noted[strings.ToLower(t.Key)]
 	}
 	return writeJSON(views)
 }
@@ -101,6 +112,9 @@ func marshalTaskShow(t *task.Task, acceptance []AcceptanceItem) error {
 	}
 	if vis := scopeVisibility(); vis != nil {
 		view.Visibility = vis(t.Path)
+		if root, err := punchlistRoot(); err == nil {
+			view.PrivateNotes = readPrivateNotes(root, t.Key)
+		}
 	}
 	return writeJSON(view)
 }

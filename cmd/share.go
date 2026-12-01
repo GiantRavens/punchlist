@@ -595,6 +595,7 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun, allowFlagged b
 		}
 	} else if !toPrivate && len(moves) > 0 {
 		fmt.Println("The whole ticket is now shared, its notes and log included. Read it before you commit.")
+		fmt.Println("Private notes (pin note --private) are not part of the ticket and stay on this machine.")
 	}
 	return nil
 }

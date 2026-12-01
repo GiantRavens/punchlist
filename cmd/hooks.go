@@ -61,7 +61,11 @@ func stagedPrivatePaths(top string) ([]stagedFinding, error) {
 			if !isPinScopeDir(top, scope) {
 				continue
 			}
-			findings = append(findings, stagedFinding{Path: path, Reason: g.reason})
+			reason := g.reason
+			if strings.HasSuffix(strings.ToLower(path), ".notes") {
+				reason = "private notes on a ticket"
+			}
+			findings = append(findings, stagedFinding{Path: path, Reason: reason})
 			break
 		}
 	}

@@ -222,7 +222,7 @@ func newSearchCmd() *cobra.Command {
 				if len(t.Tags) > 0 {
 					lineParts = append(lineParts, fmt.Sprintf("{%s}", strings.Join(t.Tags, ",")))
 				}
-				fmt.Printf("%s\n", strings.Join(lineParts, " "))
+				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
 		},
