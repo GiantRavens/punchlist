@@ -858,6 +858,15 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                             "type": "string",
                             "description": "Timestamped note to append to ## Notes",
                         },
+                        "private_note": {
+                            "type": "string",
+                            "description": (
+                                "A note kept off the ticket, on this machine only "
+                                "(`pin note --private`): for detail that must not travel "
+                                "with a shared ticket. Sharing scopes, pin 1.4.0 or later. "
+                                "Still no place for a credential."
+                            ),
+                        },
                     },
                     "required": ["domain", "id"],
                 },
@@ -1073,6 +1082,18 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             task = domain.annotate(path, parse_task_file(path))
             out = {k: v for k, v in task.items() if not k.startswith("_")}
             out["body"] = task.get("_body", "")
+            # Private notes (pin #67) live off the ticket, in a file only pin
+            # reads: the key check and the conflict-copy handling are pin's.
+            # They are this machine's; another clone's reply has none.
+            if domain.sharing and _pin_version() >= (1, 4, 0):
+                try:
+                    shown = json.loads(_run_pin(domain, ["show", str(args["id"]), "--json"]))
+                    if shown.get("private_notes"):
+                        out["private_notes"] = shown["private_notes"]
+                    if shown.get("spawned"):
+                        out["spawned"] = shown["spawned"]
+                except (RuntimeError, ValueError):
+                    pass  # the ticket itself was read; the extras are best effort
             return out
 
         # -- punchlist_search --
@@ -1235,10 +1256,49 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             task_id = str(args["id"])
             changes: list[str] = []
 
-            # Each field maps to one `pin` mutation. They run sequentially;
-            # each one takes and releases the project write lock, so concurrent
-            # updates serialize. pin auto-logs state/priority to ## Log.
+            # pin 1.4.0 has `pin set`: every field checked first, one lock, one
+            # write, so the update lands whole or not at all (pin #65).
+            if _pin_version() >= (1, 4, 0):
+                argv = ["set", task_id]
+                if "state" in args:
+                    new_state = domain.validate_state(args["state"])
+                    argv += ["--state", new_state]
+                    changes.append(f"State set to {new_state}")
+                if args.get("priority") is not None:
+                    argv += ["--pri", str(int(args["priority"]))]
+                    changes.append(f"Priority set to {args['priority']}")
+                if "tags" in args:
+                    new_tags = args["tags"] or []
+                    argv.append("--tags=" + ",".join(new_tags))
+                    changes.append(f"Tags set to {new_tags}" if new_tags else "Tags cleared")
+                if args.get("add_tags"):
+                    argv.append("--add-tag=" + ",".join(args["add_tags"]))
+                    changes.append(f"Added tags: {args['add_tags']}")
+                if args.get("remove_tags"):
+                    argv.append("--rm-tag=" + ",".join(args["remove_tags"]))
+                    changes.append(f"Removed tags: {args['remove_tags']}")
+                if args.get("add_note"):
+                    argv.append("--note=" + args["add_note"])
+                    changes.append("Added note")
+                if args.get("private_note"):
+                    argv.append("--private-note=" + args["private_note"])
+                    changes.append("Added private note")
+                if changes:
+                    _run_pin(domain, argv)
+                reply = {"updated": bool(changes), "id": args["id"], "changes": changes}
+                if _WARNINGS:
+                    reply["warnings"] = list(_WARNINGS)
+                return reply
 
+            if args.get("private_note"):
+                raise RuntimeError(
+                    "private_note needs pin 1.4.0 or later; "
+                    f"{_pin_bin()} reports {'.'.join(map(str, _pin_version()))}"
+                )
+
+            # An older pin: one `pin` mutation per field, run in sequence. Each
+            # takes and releases the write lock, so a refusal part way leaves
+            # the earlier fields applied; the error says which.
             try:
                 # State — validated against this domain's catalog first. pin also
                 # stamps started_at (BEGUN) / completed_at (DONE) itself.
