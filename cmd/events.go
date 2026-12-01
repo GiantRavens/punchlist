@@ -241,7 +241,7 @@ func parseSince(text string, now time.Time) (time.Time, error) {
 func scopeTickets(root string) []*task.Task {
 	var out []*task.Task
 	_ = filepath.WalkDir(filepath.Join(root, "tasks"), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") || shadowedByPrivate(filepath.Join(root, "tasks"), path) {
 			return nil
 		}
 		t, err := task.Parse(path)
