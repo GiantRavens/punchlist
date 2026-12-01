@@ -186,7 +186,7 @@ func TestShareRefusalNamesTheDependency(t *testing.T) {
 	if err := runShareInit(root, visibilityPrivate, false); err != nil {
 		t.Fatal(err)
 	}
-	err := runMoveVisibility(root, []int{2}, false, false)
+	err := runMoveVisibility(root, []int{2}, false, false, false)
 	if err == nil {
 		t.Fatal("want a refusal")
 	}

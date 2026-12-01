@@ -77,6 +77,30 @@ Two limits to state plainly. A hook can be skipped, so it is a guard against acc
 intent. And sharing cannot be undone: `pin private` on a ticket that was pushed stops future changes
 from leaving, but every clone and the history keep what was already there. `pin private` says so.
 
+### What a shared ticket holds
+
+Location answers where a ticket lies. It does not answer what is in it, and `pin share` moves the
+whole history. Raised by the captain, 2026-11-30 (pin #66, pin #67).
+
+- **A credential does not belong in a ticket, private or shared.** A ticket names where the
+  credential lives (the vault path, the secret's name). Private is not a safe: a private ticket is
+  one `pin share` from leaving, and it syncs between one person's machines in plain text.
+- **pin checks at the door, by content.** `pin share` scans the ticket and refuses on a hit, naming
+  the line and the kind and never printing the text. `pin doctor --staged` runs the same patterns
+  over the ticket blobs in the index, which covers what `pin share` cannot see: a credential added
+  after the share, a ticket born shared, and one that arrives by a merge (`pin hooks install` writes
+  `pre-merge-commit` too). Run by hand or in CI with nothing pending, it audits every tracked ticket.
+- **A private key is its block.** Everything from the header to the END line is withheld and
+  fingerprinted together, so allowing a header quoted in prose never allows a key under it.
+- **The pattern list is short and high-confidence**: key headers and tokens with a fixed shape. A
+  scan that cries wolf teaches people to override without reading. pin is not a general secret
+  scanner and says so; gitleaks chains through `pre-commit.local` for wider coverage.
+- **The override is per ticket and per text.** `pin share ID --allow-flagged` stores a fingerprint
+  of each allowed match in the ticket (`scan_allow`), so the guard honours it from the blob alone and
+  a credential added later is a new question. The override is logged with its actor.
+- **Sensitive but not secret** (a bucket name, an internal host, a customer name) goes in a private
+  note on a shared ticket, kept in a sidecar under `tasks/private/` (pin #67).
+
 ## Identity: a key is the shared name; integers are local
 
 Two parties who cannot see each other cannot agree on the next integer. git-bug and beads (0.20.1)
@@ -262,11 +286,12 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
 2. pin #56: `key:` at birth; resolve by number, key or prefix; actor on log lines. Done.
 3. pin #57: `tasks/private/`, `default_visibility`, `pin share`, `pin private`, `pin share --init`,
    and `pin doctor --staged` with the pre-commit hook. Done.
-4. pin #58: the local index; key-named files for new tasks; dependencies by key. Built, in review.
+4. pin #58: the local index; key-named files for new tasks; dependencies by key. Done.
+5. pin #66: refuse to share a ticket that holds a credential (scan at `pin share` and in the guard).
+   Built: `cmd/secrets.go`; override `pin share ID --allow-flagged`, kept as `scan_allow` fingerprints.
 
 Still to build:
 
-5. pin #66: refuse to share a ticket that holds a credential (scan at `pin share` and in the guard).
 6. pin #59: `pin keys --apply` with `legacy_id`, scope by scope, `pin doctor` clean after each.
 7. pin #60: the structural merge (driver and `pin resolve`). pin #62: the trailer hook, `Closes-Pin`.
 8. pin #61: assignee and claims. pin #67: private notes on a shared ticket.

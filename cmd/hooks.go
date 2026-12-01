@@ -19,9 +19,7 @@ import (
 // intent. CI should run the same check for contributors without the hook.
 
 const (
-	hookMarker    = "# pin-hook: managed by `pin hooks install`; edit pre-commit.local instead"
-	hookName      = "pre-commit"
-	hookLocalName = "pre-commit.local"
+	hookMarker = "# pin-hook: managed by `pin hooks install`; edit pre-commit.local instead"
 )
 
 // stagedFinding is one path in the index that must not be committed.
@@ -60,7 +58,7 @@ func stagedPrivatePaths(top string) ([]stagedFinding, error) {
 			if !ok {
 				continue
 			}
-			if info, err := os.Stat(filepath.Join(top, filepath.FromSlash(scope), ".punchlist")); err != nil || !info.IsDir() {
+			if !isPinScopeDir(top, scope) {
 				continue
 			}
 			findings = append(findings, stagedFinding{Path: path, Reason: g.reason})
@@ -69,6 +67,13 @@ func stagedPrivatePaths(top string) ([]stagedFinding, error) {
 	}
 	sort.Slice(findings, func(i, j int) bool { return findings[i].Path < findings[j].Path })
 	return findings, nil
+}
+
+// isPinScopeDir reports whether scope (a path inside the work tree, "" for
+// its root) holds a .punchlist folder.
+func isPinScopeDir(top, scope string) bool {
+	info, err := os.Stat(filepath.Join(top, filepath.FromSlash(scope), ".punchlist"))
+	return err == nil && info.IsDir()
 }
 
 // scopePrefix finds segment in path at a directory boundary and returns the
@@ -104,22 +109,64 @@ func runStagedGuard() error {
 	if err != nil {
 		return err
 	}
-	if len(findings) == 0 {
+	secrets, audited, err := stagedSecrets(top)
+	if err != nil {
+		return err
+	}
+	if len(findings) == 0 && len(secrets) == 0 {
 		// said only when someone is watching: as a hook this runs on every commit
 		if os.Getenv("PIN_HOOK") == "" {
 			fmt.Println("staged: no private tickets or machine-local pin state in the index")
+			if audited {
+				fmt.Println("staged: nothing is pending, so every tracked ticket was scanned: no credentials found")
+			} else {
+				fmt.Println("staged: no credentials found in the tickets this commit changes")
+			}
 		}
 		return nil
 	}
-	fmt.Fprintf(os.Stderr, "pin: %d path(s) in the index must not be committed:\n", len(findings))
-	for _, f := range findings {
-		fmt.Fprintf(os.Stderr, "  %s  (%s)\n", f.Path, f.Reason)
+	if len(findings) > 0 {
+		fmt.Fprintf(os.Stderr, "pin: %d path(s) in the index must not be committed:\n", len(findings))
+		for _, f := range findings {
+			fmt.Fprintf(os.Stderr, "  %s  (%s)\n", f.Path, f.Reason)
+		}
+		fmt.Fprintln(os.Stderr, "Take each out of the index, keeping the file on disk:")
+		for _, f := range findings {
+			fmt.Fprintf(os.Stderr, "  git rm --cached -- %q\n", f.Path)
+		}
+		fmt.Fprintln(os.Stderr, "To share a ticket on purpose, move it first: pin share ID")
 	}
-	fmt.Fprintln(os.Stderr, "Take each out of the index, keeping the file on disk:")
-	for _, f := range findings {
-		fmt.Fprintf(os.Stderr, "  git rm --cached -- %q\n", f.Path)
+	if len(secrets) > 0 {
+		// the matched text is never printed: line and kind only
+		fmt.Fprintf(os.Stderr, "pin: %d ticket(s) in the index hold what looks like a credential:\n", len(secrets))
+		for _, s := range secrets {
+			for _, g := range groupHits(s.Hits) {
+				fmt.Fprintf(os.Stderr, "  %s: %s  %s\n", s.shownPath(), g.where(), g.Label)
+			}
+			if s.InTitle {
+				fmt.Fprintln(os.Stderr, "    (it is in the title, so the file name holds it too: the ticket needs a new title and file name)")
+			}
+		}
+		// git writes MERGE_HEAD only after pre-merge-commit has passed, so the
+		// hook says which one it is; a conflict resolved by hand has the file
+		_, mergeErr := git(top, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+		if os.Getenv("PIN_HOOK") == "pre-merge-commit" || mergeErr == nil {
+			// the merging user may not have written it, and cannot recall it
+			fmt.Fprintln(os.Stderr, "This is a merge. If the ticket came from the other branch, the text is already in that branch's")
+			fmt.Fprintln(os.Stderr, "history: taking it out here does not recall it. Treat the credential as exposed and have it rotated.")
+			fmt.Fprintln(os.Stderr, "`git merge --abort` backs the merge out. To finish it anyway: git commit --no-verify")
+		}
+		fmt.Fprintln(os.Stderr, "A credential does not belong in a ticket. Take it out, say where it lives instead, and stage the ticket again.")
+		fmt.Fprintln(os.Stderr, "If it was ever pushed, rotate it: history keeps what was committed.")
+		fmt.Fprintln(os.Stderr, "If a line is not a credential, record that on the ticket and stage it again:")
+		for _, s := range secrets {
+			ref := s.Ref
+			if ref == "" {
+				ref = "ID"
+			}
+			fmt.Fprintf(os.Stderr, "  pin share %s --allow-flagged    # %s\n", ref, s.shownPath())
+		}
 	}
-	fmt.Fprintln(os.Stderr, "To share a ticket on purpose, move it first: pin share ID")
 	exitCode = 1
 	return nil
 }
@@ -135,11 +182,24 @@ func newHooksCmd() *cobra.Command {
 				failf("Error: %v\n", err)
 				return
 			}
-			if hookIsOurs(filepath.Join(dir, hookName)) {
-				fmt.Printf("Commit guard installed: %s\n", filepath.Join(dir, hookName))
-				if _, err := os.Stat(filepath.Join(dir, hookLocalName)); err == nil {
-					fmt.Printf("Chains your own hook: %s\n", filepath.Join(dir, hookLocalName))
+			installed := 0
+			for _, name := range guardHooks {
+				if !hookIsOurs(filepath.Join(dir, name)) {
+					continue
 				}
+				installed++
+				fmt.Printf("Commit guard installed: %s\n", filepath.Join(dir, name))
+				if _, err := os.Stat(filepath.Join(dir, name+".local")); err == nil {
+					fmt.Printf("Chains your own hook: %s\n", filepath.Join(dir, name+".local"))
+				}
+			}
+			if installed == len(guardHooks) {
+				return
+			}
+			if installed > 0 {
+				// an install by a pin that knew fewer hooks
+				fmt.Println("The guard is only partly installed (merges are not checked). Run `pin hooks install` again.")
+				exitCode = 1
 				return
 			}
 			fmt.Println("Commit guard not installed. Run `pin hooks install`.")
@@ -199,15 +259,22 @@ func hookIsOurs(path string) bool {
 	return err == nil && strings.Contains(string(raw), hookMarker)
 }
 
-// hookScript is the pre-commit hook. It runs the user's own hook first, then
-// the guard. If pin cannot be found it refuses the commit and says why: a
-// privacy guard that silently stops guarding is worse than none.
-func hookScript(pinPath string) string {
+// guardHooks are the git hooks the guard sits behind. pre-commit covers an
+// ordinary commit; pre-merge-commit covers a merge that git completes on its
+// own, which never runs pre-commit and would otherwise bring another branch's
+// ticket in unchecked. (A fast-forward makes no commit and runs no hook: what
+// arrives that way was committed elsewhere, and CI is the check on it.)
+var guardHooks = []string{"pre-commit", "pre-merge-commit"}
+
+// hookScript is one guard hook. It runs the user's own hook of that name
+// first, then the guard. If pin cannot be found it refuses the commit and
+// says why: a privacy guard that silently stops guarding is worse than none.
+func hookScript(pinPath, name string) string {
 	return "#!/bin/sh\n" +
 		hookMarker + "\n" +
 		"hook_dir=$(dirname \"$0\")\n" +
-		"if [ -x \"$hook_dir/" + hookLocalName + "\" ]; then\n" +
-		"  \"$hook_dir/" + hookLocalName + "\" \"$@\" || exit $?\n" +
+		"if [ -x \"$hook_dir/" + name + ".local\" ]; then\n" +
+		"  \"$hook_dir/" + name + ".local\" \"$@\" || exit $?\n" +
 		"fi\n" +
 		"PIN=" + shellQuote(pinPath) + "\n" +
 		"if [ ! -x \"$PIN\" ]; then PIN=$(command -v pin 2>/dev/null); fi\n" +
@@ -216,7 +283,7 @@ func hookScript(pinPath string) string {
 		"  echo \"     Install pin, or remove the guard with: rm \\\"$0\\\"\" >&2\n" +
 		"  exit 1\n" +
 		"fi\n" +
-		"PIN_HOOK=1 exec \"$PIN\" doctor --staged\n"
+		"PIN_HOOK=" + name + " exec \"$PIN\" doctor --staged\n"
 }
 
 func shellQuote(s string) string {
@@ -240,23 +307,30 @@ func installHook(pinPath string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	hook := filepath.Join(dir, hookName)
-	local := filepath.Join(dir, hookLocalName)
-
-	if _, err := os.Stat(hook); err == nil && !hookIsOurs(hook) {
-		if _, err := os.Stat(local); err == nil {
-			return fmt.Errorf("%s and %s both exist and neither is pin's; add `pin doctor --staged` to your own hook by hand", hook, local)
+	// check every hook before writing any, so a refusal changes nothing
+	for _, name := range guardHooks {
+		hook, local := filepath.Join(dir, name), filepath.Join(dir, name+".local")
+		if _, err := os.Stat(hook); err == nil && !hookIsOurs(hook) {
+			if _, err := os.Stat(local); err == nil {
+				return fmt.Errorf("%s and %s both exist and neither is pin's; add `pin doctor --staged` to your own hook by hand", hook, local)
+			}
 		}
-		if err := os.Rename(hook, local); err != nil {
+	}
+	for _, name := range guardHooks {
+		hook, local := filepath.Join(dir, name), filepath.Join(dir, name+".local")
+		if _, err := os.Stat(hook); err == nil && !hookIsOurs(hook) {
+			if err := os.Rename(hook, local); err != nil {
+				return err
+			}
+			fmt.Printf("Kept your existing hook as %s; it runs first.\n", local)
+		}
+		if err := os.WriteFile(hook, []byte(hookScript(pinPath, name)), 0755); err != nil {
 			return err
 		}
-		fmt.Printf("Kept your existing hook as %s; it runs first.\n", local)
+		fmt.Printf("Installed commit guard: %s\n", hook)
 	}
-	if err := os.WriteFile(hook, []byte(hookScript(pinPath)), 0755); err != nil {
-		return err
-	}
-	fmt.Printf("Installed commit guard: %s\n", hook)
-	fmt.Println("It refuses a commit that holds a private ticket. It guards against accidents: --no-verify skips it.")
+	fmt.Println("It refuses a commit or merge that holds a private ticket, or a ticket with a credential in it.")
+	fmt.Println("It guards against accidents: --no-verify skips it.")
 	return nil
 }
 
@@ -265,22 +339,27 @@ func uninstallHook() error {
 	if err != nil {
 		return err
 	}
-	hook := filepath.Join(dir, hookName)
-	local := filepath.Join(dir, hookLocalName)
-	if !hookIsOurs(hook) {
-		fmt.Println("The commit guard is not installed here.")
-		return nil
-	}
-	if err := os.Remove(hook); err != nil {
-		return err
-	}
-	if _, err := os.Stat(local); err == nil {
-		if err := os.Rename(local, hook); err != nil {
+	removed := false
+	for _, name := range guardHooks {
+		hook, local := filepath.Join(dir, name), filepath.Join(dir, name+".local")
+		if !hookIsOurs(hook) {
+			continue
+		}
+		if err := os.Remove(hook); err != nil {
 			return err
 		}
-		fmt.Printf("Removed the commit guard and restored your hook: %s\n", hook)
-		return nil
+		removed = true
+		if _, err := os.Stat(local); err == nil {
+			if err := os.Rename(local, hook); err != nil {
+				return err
+			}
+			fmt.Printf("Removed the commit guard and restored your hook: %s\n", hook)
+			continue
+		}
+		fmt.Printf("Removed the commit guard: %s\n", hook)
 	}
-	fmt.Println("Removed the commit guard.")
+	if !removed {
+		fmt.Println("The commit guard is not installed here.")
+	}
 	return nil
 }

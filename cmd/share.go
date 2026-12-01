@@ -120,7 +120,9 @@ func listTaskFiles(root string) []string {
 // moveTaskFile renames a ticket across the private boundary, then records
 // the move in its log. Rename first: an interruption leaves the ticket whole
 // in one place, never in two.
-func moveTaskFile(from, to, logMessage string) error {
+//
+// prep, when given, changes the ticket before it is written at its new place.
+func moveTaskFile(from, to, logMessage string, prep func(*task.Task)) error {
 	if _, err := os.Stat(to); err == nil {
 		return fmt.Errorf("%s already exists", to)
 	}
@@ -134,18 +136,27 @@ func moveTaskFile(from, to, logMessage string) error {
 	if err != nil {
 		return nil // moved intact; an unparseable ticket is doctor's finding
 	}
+	if prep != nil {
+		prep(t)
+	}
 	addLog(t, logMessage)
 	return t.Write(to)
 }
 
 func newShareCmd() *cobra.Command {
-	var initScope, dryRun bool
+	var initScope, dryRun, allowFlagged bool
 	var defaultVis string
 	cmd := &cobra.Command{
 		Use:   "share [ids]",
 		Short: "Move tickets out of tasks/private so they travel with the repo",
 		Long: "In a sharing scope a ticket lives in one place: tasks/ is tracked by git and tasks/private/ is ignored.\n" +
 			"`pin share ID...` moves private tickets into tasks/. It refuses a ticket that depends on a private one.\n\n" +
+			"A ticket that holds what looks like a credential (a private key header, a cloud or service token,\n" +
+			"a bearer token, a password in a URL) is refused, naming the line and never printing the text.\n" +
+			"A credential does not belong in a ticket, private or shared: take it out and say where it lives.\n" +
+			"The patterns are few and high-confidence; pin is not a general secret scanner. If a flagged line\n" +
+			"is not a credential, `pin share ID --allow-flagged` records that on the one ticket and shares it.\n" +
+			"`pin share ID --dry-run` prints the whole text that would leave, flagged lines marked.\n\n" +
 			"`pin share --init` prepares a scope for sharing: every existing ticket moves to tasks/private/,\n" +
 			"the ignore lines are written, and nothing is shared until you name it. Use --dry-run to see the plan.\n\n" +
 			"pin never stages, commits or pushes. Sharing cannot be undone once a ticket is pushed.",
@@ -177,11 +188,16 @@ func newShareCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			if err := runMoveVisibility(root, ids, false, dryRun); err != nil {
+			if allowFlagged && len(ids) != 1 {
+				failf("--allow-flagged is a decision about one ticket: name exactly one id\n")
+				return
+			}
+			if err := runMoveVisibility(root, ids, false, dryRun, allowFlagged); err != nil {
 				failf("Error: %v\n", err)
 			}
 		},
 	}
+	cmd.Flags().BoolVar(&allowFlagged, "allow-flagged", false, "share one ticket although the credential scan flagged it (a false positive); recorded in its log")
 	cmd.Flags().BoolVar(&initScope, "init", false, "prepare this scope for sharing (moves all existing tickets to private)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the plan, change nothing")
 	cmd.Flags().StringVar(&defaultVis, "default", visibilityPrivate, "with --init: where new tickets are born, private or shared")
@@ -211,7 +227,7 @@ func newPrivateCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			if err := runMoveVisibility(root, ids, true, dryRun); err != nil {
+			if err := runMoveVisibility(root, ids, true, dryRun, false); err != nil {
 				failf("Error: %v\n", err)
 			}
 		},
@@ -293,7 +309,7 @@ func runShareInit(root, defaultVis string, dryRun bool) error {
 		if err != nil {
 			return err
 		}
-		if err := moveTaskFile(f, to, "Moved to private (pin share --init)"); err != nil {
+		if err := moveTaskFile(f, to, "Moved to private (pin share --init)", nil); err != nil {
 			return fmt.Errorf("moving %s: %w", f, err)
 		}
 	}
@@ -377,8 +393,20 @@ func appendIgnoreLines(root string, lines []string) error {
 
 // runMoveVisibility shares or privatises a batch of tickets. The whole batch
 // is checked before anything moves, so a refusal changes nothing.
-func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
+//
+// allowFlagged is the override for the credential scan (pin #66): the caller
+// has made sure it comes with exactly one id.
+func runMoveVisibility(root string, ids []int, toPrivate, dryRun, allowFlagged bool) error {
 	if _, sharing := sharingScope(root); !sharing {
+		// a scope whose tickets are tracked without `pin share --init` still
+		// meets the commit guard, so the override must be reachable there
+		if allowFlagged {
+			path, err := findTaskFile(ids[0])
+			if err != nil {
+				return err
+			}
+			return allowFlaggedInPlace(ids[0], path, dryRun)
+		}
 		return fmt.Errorf("this scope does not share yet; run `pin share --init` first")
 	}
 
@@ -386,6 +414,8 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 		id       int
 		from, to string
 		tsk      *task.Task
+		text     string      // the file as it stands, for the credential scan
+		flagged  []secretHit // hits no earlier override covers
 	}
 	inBatch := map[int]bool{}
 	for _, id := range ids {
@@ -393,6 +423,7 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 	}
 
 	var moves []move
+	var sharedFlagged []string
 	for _, id := range ids {
 		path, err := findTaskFile(id)
 		if err != nil {
@@ -403,7 +434,23 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 			if toPrivate {
 				where = "private"
 			}
+			if allowFlagged {
+				if err := allowFlaggedInPlace(id, path, dryRun); err != nil {
+					return err
+				}
+				continue
+			}
 			fmt.Printf("Task %d is already %s.\n", id, where)
+			if !toPrivate {
+				// already in the tracked folder, so one commit from leaving
+				if raw, readErr := os.ReadFile(path); readErr == nil {
+					if t, perr := loadTask(path); perr == nil {
+						if hits := unallowedHits(scanSecrets(string(raw)), t.ScanAllow); len(hits) > 0 {
+							sharedFlagged = append(sharedFlagged, fmt.Sprintf("task %d is already shared and holds what the credential scan flags: %s", id, describeHits(hits)))
+						}
+					}
+				}
+			}
 			continue
 		}
 		t, err := loadTask(path)
@@ -417,7 +464,16 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 		if _, statErr := os.Stat(to); statErr == nil {
 			return fmt.Errorf("nothing was moved: task %d cannot move because %s already exists", id, to)
 		}
-		moves = append(moves, move{id: id, from: path, to: to, tsk: t})
+		m := move{id: id, from: path, to: to, tsk: t}
+		if !toPrivate {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return fmt.Errorf("task %d: %w", id, err)
+			}
+			m.text = string(raw)
+			m.flagged = unallowedHits(scanSecrets(m.text), t.ScanAllow)
+		}
+		moves = append(moves, m)
 	}
 
 	// a shared ticket may not depend on a private one, in either direction
@@ -462,9 +518,35 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 			}
 		}
 	}
-	if len(refusals) > 0 {
-		sort.Strings(refusals)
-		return fmt.Errorf("nothing was moved:\n  %s", strings.Join(refusals, "\n  "))
+	sort.Strings(refusals)
+
+	// what the ticket holds (pin #66): the whole file leaves, earlier notes
+	// and log included, so a credential pasted while it was private goes too
+	flaggedRefusals := sharedFlagged
+	if !allowFlagged {
+		for _, m := range moves {
+			if len(m.flagged) > 0 {
+				why := fmt.Sprintf("task %d cannot be shared: %s", m.id, describeHits(m.flagged))
+				if titleHit(m.text, m.flagged) {
+					why += " (it is in the title, so the file name holds it too: the ticket needs a new title and file name)"
+				}
+				flaggedRefusals = append(flaggedRefusals, why)
+			}
+		}
+	}
+	if len(flaggedRefusals) > 0 {
+		flaggedRefusals = append(flaggedRefusals,
+			"A credential does not belong in a ticket, private or shared: take it out and say where it lives.",
+			"If a line is not a credential, share that one ticket with: pin share ID --allow-flagged")
+	}
+	if dryRun {
+		// the dry run prints the text first, so a credential refusal is
+		// reported after the text it is about
+		if len(refusals) > 0 {
+			return fmt.Errorf("nothing was moved:\n  %s", strings.Join(refusals, "\n  "))
+		}
+	} else if all := append(refusals, flaggedRefusals...); len(all) > 0 {
+		return fmt.Errorf("nothing was moved:\n  %s", strings.Join(all, "\n  "))
 	}
 
 	for _, m := range moves {
@@ -476,23 +558,118 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun bool) error {
 					"         but the repo's history and every clone keep what was committed.\n", m.id, hash)
 			}
 		}
+		if titleHit(m.text, m.flagged) {
+			// the file name is made from the title
+			rel, relTo = withheldPath(rel), withheldPath(relTo)
+		}
 		if dryRun {
 			fmt.Printf("Would move task %d: %s -> %s\n", m.id, rel, relTo)
+			if !toPrivate {
+				// the whole text that would leave, so it can be read first
+				fmt.Printf("The text that would become shared (%d line(s) flagged by the credential scan):\n", countLines(m.flagged))
+				fmt.Print(maskedText(m.text, m.flagged))
+			}
 			continue
 		}
 		message := "Shared: moved out of private"
 		if toPrivate {
 			message = "Made private: moved out of the shared folder"
 		}
-		if err := moveTaskFile(m.from, m.to, message); err != nil {
+		var prep func(*task.Task)
+		if allowFlagged && len(m.flagged) > 0 {
+			flagged := m.flagged
+			message = "Shared: moved out of private. " + allowanceLogMessage(flagged)
+			prep = func(t *task.Task) { recordAllowance(t, flagged) }
+		}
+		if err := moveTaskFile(m.from, m.to, message, prep); err != nil {
 			return fmt.Errorf("task %d: %w", m.id, err)
 		}
 		fmt.Printf("Moved task %d: %s -> %s\n", m.id, rel, relTo)
 	}
 	if dryRun {
 		fmt.Println("Dry run: nothing changed.")
+		if len(flaggedRefusals) > 0 {
+			return fmt.Errorf("the share would be refused:\n  %s", strings.Join(flaggedRefusals, "\n  "))
+		}
 	} else if !toPrivate && len(moves) > 0 {
 		fmt.Println("The whole ticket is now shared, its notes and log included. Read it before you commit.")
 	}
+	return nil
+}
+
+// countLines is how many distinct lines a set of hits touches.
+func countLines(hits []secretHit) int {
+	seen := map[int]bool{}
+	for _, h := range hits {
+		seen[h.Line] = true
+	}
+	return len(seen)
+}
+
+// recordAllowance writes the fingerprints of the given hits into the ticket,
+// so the same text passes the scan from now on and anything added later does
+// not.
+func recordAllowance(t *task.Task, hits []secretHit) {
+	have := map[string]bool{}
+	for _, a := range t.ScanAllow {
+		have[a] = true
+	}
+	for _, h := range hits {
+		if !have[h.Fingerprint] {
+			have[h.Fingerprint] = true
+			t.ScanAllow = append(t.ScanAllow, h.Fingerprint)
+		}
+	}
+	sort.Strings(t.ScanAllow)
+}
+
+// allowanceLogMessage is the log line for an override. It names the kinds and
+// how many, never the lines' text; the actor is added by the log itself.
+func allowanceLogMessage(hits []secretHit) string {
+	kinds := map[string]int{}
+	for _, h := range hits {
+		kinds[h.Label]++
+	}
+	names := make([]string, 0, len(kinds))
+	for k := range kinds {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, k := range names {
+		parts = append(parts, fmt.Sprintf("%d %s", kinds[k], k))
+	}
+	return "Credential scan overridden (--allow-flagged) for " + strings.Join(parts, ", ")
+}
+
+// allowFlaggedInPlace records the override on a ticket that already sits in
+// the tracked folder: one born shared, or one that gained a flagged line
+// after it was shared and was then stopped by the commit guard.
+func allowFlaggedInPlace(id int, path string, dryRun bool) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("task %d: %w", id, err)
+	}
+	t, err := loadTask(path)
+	if err != nil {
+		return fmt.Errorf("task %d: %w", id, err)
+	}
+	flagged := unallowedHits(scanSecrets(string(raw)), t.ScanAllow)
+	if len(flagged) == 0 {
+		fmt.Printf("Task %d: the credential scan flags nothing, so there is nothing to override.\n", id)
+		return nil
+	}
+	if dryRun {
+		fmt.Printf("Would record an override on task %d: %s\n", id, describeHits(flagged))
+		fmt.Print(maskedText(string(raw), flagged))
+		fmt.Println("Dry run: nothing changed.")
+		return nil
+	}
+	recordAllowance(t, flagged)
+	addLog(t, allowanceLogMessage(flagged))
+	if err := t.Write(path); err != nil {
+		return err
+	}
+	fmt.Printf("Task %d: override recorded for %s.\n", id, describeHits(flagged))
 	return nil
 }

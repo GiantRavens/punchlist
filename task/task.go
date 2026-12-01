@@ -81,10 +81,14 @@ type Task struct {
 	DepNumbers    []int    `yaml:"-" json:"depends_on,omitempty"`
 	// LocalNumber marks an ID that came from this checkout's index, not from
 	// the file. Write must not put it in the file.
-	LocalNumber bool                   `yaml:"-" json:"-"`
-	Meta        map[string]interface{} `yaml:"meta,omitempty" json:"meta,omitempty"`
-	Path        string                 `yaml:"-" json:"path"`
-	Body        string                 `yaml:"-" json:"body,omitempty"`
+	LocalNumber bool `yaml:"-" json:"-"`
+	// ScanAllow lists credential-scan hits a person looked at and let through
+	// (pin #66), as rule:fingerprint. It rides in the ticket so the commit
+	// guard, which sees only the staged blob, honours the same decision.
+	ScanAllow []string               `yaml:"scan_allow,omitempty" json:"scan_allow,omitempty"`
+	Meta      map[string]interface{} `yaml:"meta,omitempty" json:"meta,omitempty"`
+	Path      string                 `yaml:"-" json:"path"`
+	Body      string                 `yaml:"-" json:"body,omitempty"`
 	// Extra holds frontmatter fields this binary does not know. Write puts
 	// them back, so a newer pin's fields survive a rewrite by this one. pin
 	// 1.3.10 and earlier dropped unknown fields on every mutation, which is
@@ -461,7 +465,7 @@ func (t *Task) Write(filePath string) error {
 func knownFrontmatterKey(key string) bool {
 	switch key {
 	case "id", "key", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
-		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta":
+		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}
 	return false
