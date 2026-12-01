@@ -52,6 +52,9 @@ func newShowCmd() *cobra.Command {
 			fmt.Printf("ID: %d\n", t.ID)
 			if t.Key != "" {
 				fmt.Printf("Key: %s\n", t.Key)
+				if t.LegacyID > 0 {
+					fmt.Printf("Legacy number: %d\n", t.LegacyID)
+				}
 			}
 			if vis := scopeVisibility(); vis != nil {
 				fmt.Printf("Visibility: %s\n", vis(t.Path))

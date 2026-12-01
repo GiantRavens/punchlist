@@ -294,19 +294,16 @@ func scopeIndex(root string) *localIndex {
 			ix.add(next, key)
 		}
 		arrivals := unnumbered(root, ix)
-		for _, kt := range arrivals {
-			next++
-			ix.add(next, kt.Key)
-		}
+		kept := numberArrivals(root, ix, arrivals, next)
 		if err := writeIndexFile(root, ix); err != nil {
 			return err
 		}
-		if !hadIndex && len(copies) == 0 && len(arrivals) > 0 {
+		if !hadIndex && len(copies) == 0 && len(arrivals) > kept {
 			// A fresh clone, or an index that was deleted (git clean -x
 			// removes it). The two cannot be told apart, so say what was
 			// done: if there were numbers here before, they may differ now.
-			fmt.Fprintf(os.Stderr, "Note: this checkout had no local number index; numbered %d task(s) from 1 by age. "+
-				"If numbers were in use here before, they may have changed: check with `pin ls` before acting on a number from memory.\n", len(arrivals))
+			fmt.Fprintf(os.Stderr, "Note: this checkout had no local number index; numbered %d task(s) by age. "+
+				"If numbers were in use here before, they may have changed: check with `pin ls` before acting on a number from memory.\n", len(arrivals)-kept)
 		}
 		for _, path := range copies {
 			_ = os.Remove(path)
@@ -324,14 +321,49 @@ func scopeIndex(root string) *localIndex {
 		if floor := maxOnDiskID(filepath.Join(root, "tasks")); floor > next {
 			next = floor
 		}
-		for _, kt := range unnumbered(root, ix) {
-			next++
-			ix.add(next, kt.Key)
-		}
+		numberArrivals(root, ix, unnumbered(root, ix), next)
 		fmt.Fprintf(os.Stderr, "Warning: could not update the local number index (%v); numbers for new arrivals are provisional in this run.\n", err)
 	}
 	indexCache[root] = ix
 	return ix
+}
+
+// numberArrivals gives every arrival a number in ix. A task that carries a
+// legacy_id (pin #59) takes that number when it is free here, so the number
+// people and old commits already use for it holds in every checkout. When
+// two arrivals claim one legacy number the older keeps it. Everything else is numbered above floor, in
+// the order given (oldest first). It returns how many kept a legacy number.
+func numberArrivals(root string, ix *localIndex, arrivals []keyedTask, floor int) (kept int) {
+	claims := map[int][]keyedTask{}
+	for _, kt := range arrivals {
+		if kt.Legacy > 0 {
+			claims[kt.Legacy] = append(claims[kt.Legacy], kt)
+		}
+	}
+	seated := map[string]bool{}
+	for n, group := range claims {
+		if _, taken := ix.byNum[n]; taken {
+			continue
+		}
+		// the rule doctor states (legacyKeeper): the oldest, then the lower
+		// key, which is the order arrivals come in
+		winner := group[0]
+		ix.add(n, winner.Key)
+		seated[winner.Key] = true
+		kept++
+	}
+	next := ix.max
+	if floor > next {
+		next = floor
+	}
+	for _, kt := range arrivals {
+		if seated[kt.Key] {
+			continue
+		}
+		next++
+		ix.add(next, kt.Key)
+	}
+	return kept
 }
 
 // nextLocalNumber is the number the next task created here will take.

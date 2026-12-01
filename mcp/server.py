@@ -288,8 +288,8 @@ class PunchlistDomain:
             if not hits:
                 hits = [
                     f for f in self.task_files()
-                    if not f.name.split("-", 1)[0].isdigit() and _frontmatter_key(f) == key
-                ]
+                    if _frontmatter_key(f) == key
+                ]  # a renamed file, or one still named by number mid-migration (pin #59)
             if len(hits) > 1:
                 raise ValueError(
                     f"Task {task_id}: key {key} is held by {len(hits)} files in "

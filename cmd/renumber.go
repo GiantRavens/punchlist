@@ -65,8 +65,39 @@ func newRenumberCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// two migrated tasks claiming one legacy number (pin #59): the
+				// keeper stays as it is and the others give the claim up, so
+				// every checkout that numbers them from here on agrees
+				var claims [][]checkedTask
+				if collisions {
+					claims = legacyClaimGroups(root)
+				}
+				for _, group := range claims {
+					keeper := group[0]
+					for _, ct := range group[1:] {
+						verb := "Dropped"
+						if dryRun {
+							verb = "Would drop"
+						}
+						fmt.Printf("%s the claim on legacy number %d from %s (%s keeps it)\n", verb, keeper.tsk.LegacyID, ct.rel, keeper.rel)
+						if dryRun {
+							continue
+						}
+						t, err := task.Parse(ct.path)
+						if err != nil {
+							return err
+						}
+						addLog(t, fmt.Sprintf("legacy number %d given up: %s also claimed it and keeps it", t.LegacyID, filepath.Base(keeper.path)))
+						t.LegacyID = 0
+						if err := t.Write(ct.path); err != nil {
+							return err
+						}
+					}
+				}
 				if len(moves) == 0 {
-					fmt.Println("No duplicate ids.")
+					if len(claims) == 0 {
+						fmt.Println("No duplicate ids.")
+					}
 					return nil
 				}
 				for _, m := range moves {
@@ -150,6 +181,9 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 					continue
 				}
 				if key, taken := ix.byNum[n]; taken {
+					if sameLegacyTask(f, key) {
+						continue // the same task, mid-migration or put back by git: `pin keys --apply` finishes it
+					}
 					victims = append(victims, victim{f, fmt.Sprintf("its shared number %d is this checkout's number for %s", n, key)})
 				}
 			}
@@ -171,7 +205,7 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 		// a task named by key has no shared number to change: its number is
 		// this checkout's own, and renaming the file to NNN-slug.md would
 		// write that local number into a shared file
-		if t.LocalNumber || leadingTaskID(filepath.Base(v.path)) == 0 {
+		if t.LocalNumber || !numberedName(filepath.Base(v.path)) {
 			return nil, fmt.Errorf("%s is named by key and numbered locally; it has no shared number to change", filepath.Base(v.path))
 		}
 		if local {
@@ -370,4 +404,11 @@ func applyConvert(m renumberMove) error {
 		}
 	}
 	return nil
+}
+
+// numberedName reports a file named NNN-slug.md, 000 included (leadingTaskID
+// cannot tell a name numbered zero from one with no number).
+func numberedName(name string) bool {
+	head := strings.SplitN(strings.TrimSuffix(name, ".md"), "-", 2)[0]
+	return head != "" && strings.Trim(head, "0123456789") == ""
 }

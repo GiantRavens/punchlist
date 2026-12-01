@@ -210,3 +210,28 @@ func setLocalNumbers(root string) error {
 	}
 	return saveCollab(root, c)
 }
+
+// migratedKeysSince is the keys_since a migration writes. It is a constant,
+// not a clock reading or anything taken from the tasks: two checkouts that
+// migrate apart must write the same settings file, even when one of them
+// holds a task the other has not seen. It also says the right thing: in a
+// migrated scope every task has a key, whenever it was created.
+var migratedKeysSince = time.Unix(0, 0).UTC()
+
+// setMigratedKeysSince turns minting on for a migrated scope. A scope
+// already minting keeps its own start.
+func setMigratedKeysSince(root string) error {
+	c, err := loadCollab(root)
+	if err != nil {
+		return err
+	}
+	if c.KeysSince != nil {
+		return nil
+	}
+	since := migratedKeysSince
+	c.KeysSince = &since
+	if c.MinPin == "" || versionLess(c.MinPin, collabMinPin) {
+		c.MinPin = collabMinPin
+	}
+	return saveCollab(root, c)
+}

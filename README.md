@@ -488,6 +488,18 @@ pin show 12        # still works at your desk; another clone may call the same t
 
 Each checkout keeps its own numbers in `.punchlist/local/index`, which git ignores. A number never changes and is never reused; a task that arrives by a pull takes the next one. Older `NNN-slug.md` tasks keep theirs. Dependencies on keyed tasks are stored by key. Anything that reads task files directly, not through `pin` or `--json`, will find no `id:` on the new files, so check your own scripts before switching a scope over.
 
+**Existing tasks.** A scope's old tasks are known by number in commits, notes and memory. Migrating gives each a key without any number changing meaning.
+
+```bash
+pin keys --plan               # what would happen, one line per task; changes nothing
+pin keys --apply --keys-only  # step one: every task gains key and legacy_id, file names unchanged
+pin keys --apply              # the whole move: files renamed <key>-<slug>.md, dependencies stored by key
+```
+
+Each task keeps its number as `legacy_id`, which is committed, so every checkout numbers it the same: `pin show 93` answers here, in a clone that pulls the migration, and in a fresh clone. Keys for old tasks are derived from the task, not drawn, and the migration writes nothing that depends on who ran it or when. Two checkouts that migrate the same scope apart therefore produce the same files and merge cleanly. `--apply` can be run again at any time: a second run changes nothing, an interrupted one is finished, and a task created the old way since then is picked up.
+
+`--keys-only` exists for version skew. A pin older than 1.4.0 lists a scope after that step as before, but shows a renamed task as number 0 and drops fields it does not know when it rewrites a file. Do the full move once every host that writes the scope runs 1.4.0 or later. `pin keys --apply` refuses a scope with duplicate or mismatched numbers, or frontmatter it cannot rewrite faithfully, and names the repair. `pin doctor` reports `duplicate_legacy_id` when two tasks claim one old number (the older task keeps it), and `pin renumber --collisions` settles it. If git puts the files back as they were, nothing is lost: the numbers still answer, and `pin keys --apply` gives the same result again.
+
 **Private tickets.** Location decides what travels. `tasks/` is tracked by git; `tasks/private/` is ignored.
 
 ```bash
