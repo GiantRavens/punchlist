@@ -63,10 +63,13 @@ type Task struct {
 	// LegacyID is the shared number this task had before its scope moved to
 	// keys (pin #59). It is committed, so every checkout seeds its local
 	// number from it and "pin 93" in old commits and notes still answers.
-	LegacyID     int        `yaml:"legacy_id,omitempty" json:"legacy_id,omitempty"`
-	Title        string     `yaml:"title" json:"title"`
-	State        State      `yaml:"state" json:"state"`
-	Priority     int        `yaml:"priority,omitempty" json:"priority,omitempty"`
+	LegacyID int    `yaml:"legacy_id,omitempty" json:"legacy_id,omitempty"`
+	Title    string `yaml:"title" json:"title"`
+	State    State  `yaml:"state" json:"state"`
+	Priority int    `yaml:"priority,omitempty" json:"priority,omitempty"`
+	// Assignee is who has claimed the task (pin #61): an actor, as on a log
+	// line. It is advisory: it says who is on it, it does not lock anything.
+	Assignee     string     `yaml:"assignee,omitempty" json:"assignee,omitempty"`
 	Due          *time.Time `yaml:"due,omitempty" json:"due,omitempty"`
 	Tags         []string   `yaml:"tags,omitempty" json:"tags,omitempty"`
 	CreatedAt    time.Time  `yaml:"created_at" json:"created_at"`
@@ -230,6 +233,8 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			}
 		case "key":
 			task.Key = trimOuterQuotes(value)
+		case "assignee":
+			task.Assignee = value
 		case "legacy_id":
 			if n, err := strconv.Atoi(value); err == nil {
 				task.LegacyID = n
@@ -498,7 +503,7 @@ func (t *Task) Render() ([]byte, error) {
 // parser must not copy one into Extra, where it would be written twice.
 func knownFrontmatterKey(key string) bool {
 	switch key {
-	case "id", "key", "legacy_id", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
+	case "id", "key", "legacy_id", "assignee", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
 		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}

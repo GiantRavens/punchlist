@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -325,8 +326,31 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		if hasConflictMarkers(t.Body) {
 			flag("merge_conflict_markers", "error", "the body holds git conflict markers: both sides of a merge rewrote the same lines of a section. Edit that section, or run `pin resolve` if the merge is still open", false)
 		}
-		if clash := unconfirmedDoneClash(t.Body); clash != "" {
-			flag("merge_state_clash", "warning", fmt.Sprintf("a merge settled two different states and one was DONE (%s); the state is now %s. Look, then acknowledge with `pin resolve --confirm ID`", clash, t.State), false)
+		doneClash, claimClash := openClashes(t.Body)
+		if doneClash != "" {
+			flag("merge_state_clash", "warning", fmt.Sprintf("a merge settled two different states and one was DONE (%s); the state is now %s. Look, then acknowledge with `pin resolve --confirm ID`", doneClash, t.State), false)
+		}
+		if claimClash != "" {
+			who := t.Assignee
+			if who == "" {
+				who = "nobody"
+			}
+			flag("merge_claim_clash", "warning", fmt.Sprintf("a merge found two claims on this ticket (%s); it is now assigned to %s. Sort out who is on it, then acknowledge with `pin resolve --confirm ID`", claimClash, who), false)
+		}
+		if said, ok := assigneeByLog(t.Body); ok && !said[t.Assignee] {
+			var names []string
+			for n := range said {
+				if n == "" {
+					n = "nobody"
+				}
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			now := t.Assignee
+			if now == "" {
+				now = "empty"
+			}
+			flag("assignee_mismatch", "warning", fmt.Sprintf("the log says this ticket was last assigned to %s, but the assignee field is %s. A pin older than 1.4.0 drops the field when it rewrites a ticket, and an edit by hand leaves no log line. Set it with `pin assign ID WHO`, which records the change", strings.Join(names, " or "), now), false)
 		}
 
 		if t.CreatedAt.IsZero() {
@@ -659,4 +683,57 @@ func legacyClaimGroups(root string) [][]checkedTask {
 		groups = append(groups, group)
 	}
 	return groups
+}
+
+var (
+	logAssigned = regexp.MustCompile(`: Assigned to (\S+)`)
+	logCleared  = regexp.MustCompile(`: Assignee cleared`)
+)
+
+// assigneeByLog reads who the log says holds the ticket: the target of its
+// last assignment line. Lines that share that line's timestamp count too
+// (two claims merged in the same second can stand in either order), so the
+// answer is a set; "" in it means the ticket was unassigned. ok is false
+// when the log never mentions an assignment. The last line is the last in
+// the file, not the one with the newest stamp: a clock that ran ahead on one
+// machine must not make an old claim look current.
+func assigneeByLog(body string) (who map[string]bool, ok bool) {
+	type assignment struct {
+		name string
+		at   time.Time
+	}
+	var all []assignment
+	for _, s := range splitBody(body) {
+		if s.heading != "## Log" {
+			continue
+		}
+		_, entries := splitEntries(s.text, false)
+		for _, e := range entries {
+			line := strings.SplitN(e.text, "\n", 2)[0]
+			if m := mergeClashLine.FindStringSubmatch(line); m != nil && m[1] == "assignee" {
+				name := m[3]
+				if name == "none" {
+					name = ""
+				}
+				all = append(all, assignment{name, e.at})
+			} else if strings.Contains(line, ": Merge: ") || strings.Contains(line, ": "+mergeConfirmNote) {
+				continue
+			} else if m := logAssigned.FindStringSubmatch(line); m != nil {
+				all = append(all, assignment{m[1], e.at})
+			} else if logCleared.MatchString(line) {
+				all = append(all, assignment{"", e.at})
+			}
+		}
+	}
+	if len(all) == 0 {
+		return nil, false
+	}
+	last := all[len(all)-1]
+	who = map[string]bool{}
+	for _, a := range all {
+		if a.at.Equal(last.at) {
+			who[a.name] = true
+		}
+	}
+	return who, true
 }

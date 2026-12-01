@@ -516,6 +516,19 @@ pin doctor --staged          # the same check, for CI
 
 A shared ticket cannot depend on a private one. `pin share` moves the whole file, notes and log included, so read a ticket before you commit it. Sharing cannot be undone once pushed: `pin private` stops future changes leaving, but the history and every clone keep what was committed. The hook guards against accidents (it is per clone, and `--no-verify` skips it), and pin itself never stages, commits or pushes.
 
+**Who is on it.** A ticket carries its assignee, and taking a ticket is what claims it.
+
+```bash
+pin begun 12                 # the ticket is now yours: assignee is set to you, and logged
+pin assign 12 15 19 alice    # or say who, for several at once;  --me,  --clear
+pin ls --mine                # what you hold, on any of your machines
+pin ls --assignee alice      # what alice holds;  --unassigned  for what nobody does
+```
+
+A claim is advisory. pin never refuses one and locks nothing: it records the claim, and says so when it takes a ticket over from someone else. What makes a claim worth something is landing it early, where others will see it: push it to the default branch, or open a draft pull request. If two people claim the same ticket on different branches, the merge keeps the later claim, writes the other into the log, and `pin doctor` lists the ticket (`merge_claim_clash`) until `pin resolve --confirm ID`.
+
+The assignee is recorded as you appear on log lines (`you@host`). Set `PIN_ACTOR` to choose the name, which also keeps a hostname out of a shared ticket.
+
 **Two people, one ticket.** Every change to a ticket adds a log line and moves `updated_at`, so plain git conflicts whenever two branches touch the same ticket. pin merges a ticket by its parts instead:
 
 | Part | How it merges |

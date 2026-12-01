@@ -315,9 +315,12 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
    `pin log` lists citing commits, and `Closes-Pin` closes the ticket when the commit lands on the
    default branch (post-commit and post-merge hooks, or `pin close-merged` by hand).
 
+9. pin #61: assignee. Built: `cmd/assign.go`. `pin begun` claims, `pin assign` sets, `pin ls` filters;
+   a claim made on two branches merges to the later one and `pin doctor` lists it.
+
 Still to build:
 
-8. pin #61: assignee and claims. pin #67: private notes on a shared ticket.
+8. pin #67: private notes on a shared ticket.
 9. Awareness: `pin events --since` (pin #23) and `pin next` (pin #22), then pin #63: the PROPOSED
    triage state and the `from:` link.
 10. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then

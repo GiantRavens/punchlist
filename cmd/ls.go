@@ -43,6 +43,27 @@ func newLsCmd() *cobra.Command {
 			lsReady, _ := cmd.Flags().GetBool("ready")
 			lsPrivate, _ := cmd.Flags().GetBool("private")
 			lsShared, _ := cmd.Flags().GetBool("shared")
+			lsAssignee, _ := cmd.Flags().GetString("assignee")
+			lsMine, _ := cmd.Flags().GetBool("mine")
+			lsUnassigned, _ := cmd.Flags().GetBool("unassigned")
+			if lsMine {
+				if lsAssignee != "" {
+					failf("--mine and --assignee cannot both be given\n")
+					return
+				}
+				lsAssignee = actorName(currentActor())
+				if lsAssignee == "" {
+					failf("--mine needs a name, and yours is empty (PIN_ACTOR=%q)\n", os.Getenv("PIN_ACTOR"))
+					return
+				}
+			} else if cmd.Flags().Changed("assignee") && strings.TrimSpace(strings.TrimPrefix(lsAssignee, "@")) == "" {
+				failf("--assignee needs a name; use --unassigned for tickets nobody holds\n")
+				return
+			}
+			if lsUnassigned && lsAssignee != "" {
+				failf("--unassigned cannot be combined with --assignee or --mine\n")
+				return
+			}
 			if lsPrivate && lsShared {
 				failf("--private and --shared cannot both be given\n")
 				return
@@ -196,6 +217,16 @@ func newLsCmd() *cobra.Command {
 				return
 			}
 
+			if lsAssignee != "" || lsUnassigned {
+				var kept []*task.Task
+				for _, t := range tasks {
+					if (lsUnassigned && t.Assignee == "") || (lsAssignee != "" && assigneeMatches(t.Assignee, lsAssignee)) {
+						kept = append(kept, t)
+					}
+				}
+				tasks = kept
+			}
+
 			// in a sharing scope, tickets under tasks/private are marked and
 			// can be filtered; elsewhere there is no such distinction
 			visibility := scopeVisibility()
@@ -282,6 +313,9 @@ func newLsCmd() *cobra.Command {
 				if len(t.Tags) > 0 {
 					lineParts = append(lineParts, fmt.Sprintf("{%s}", strings.Join(t.Tags, ",")))
 				}
+				if t.Assignee != "" {
+					lineParts = append(lineParts, "@"+t.Assignee)
+				}
 				if visibility != nil && visibility(t.Path) == visibilityPrivate {
 					lineParts = append(lineParts, "[private]")
 				}
@@ -294,6 +328,9 @@ func newLsCmd() *cobra.Command {
 	cmd.Flags().Int("pri", 0, "Filter by priority")
 	cmd.Flags().Bool("private", false, "Show only tickets in tasks/private (sharing scopes)")
 	cmd.Flags().Bool("shared", false, "Show only tickets that travel with the repo (sharing scopes)")
+	cmd.Flags().String("assignee", "", "Show only tickets assigned to this person (a name matches name@anyhost)")
+	cmd.Flags().Bool("mine", false, "Show only tickets assigned to you, on any of your machines")
+	cmd.Flags().Bool("unassigned", false, "Show only tickets nobody has claimed")
 	cmd.Flags().StringSlice("tag", []string{}, "Filter by tag (can be used multiple times)")
 	cmd.Flags().String("state", "", "Filter by state")
 	cmd.Flags().String("status", "", "Alias for --state")
