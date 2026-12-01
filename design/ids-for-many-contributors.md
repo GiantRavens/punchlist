@@ -311,9 +311,12 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
    side changed are carried over exactly, and a file that is not a well-formed ticket is left to
    git. The driver and its routing are the clone's own settings; nothing tracked is written.
 
+8. pin #62: commit trailers. Built: `cmd/trailers.go`. A commit-msg hook rewrites numbers to keys,
+   `pin log` lists citing commits, and `Closes-Pin` closes the ticket when the commit lands on the
+   default branch (post-commit and post-merge hooks, or `pin close-merged` by hand).
+
 Still to build:
 
-7. pin #62: the trailer hook, `Closes-Pin`.
 8. pin #61: assignee and claims. pin #67: private notes on a shared ticket.
 9. Awareness: `pin events --since` (pin #23) and `pin next` (pin #22), then pin #63: the PROPOSED
    triage state and the `from:` link.

@@ -19,7 +19,7 @@ import (
 // intent. CI should run the same check for contributors without the hook.
 
 const (
-	hookMarker = "# pin-hook: managed by `pin hooks install`; edit pre-commit.local instead"
+	hookMarker = "# pin-hook: managed by `pin hooks install`; put your own in <this name>.local instead"
 )
 
 // stagedFinding is one path in the index that must not be committed.
@@ -188,7 +188,7 @@ func newHooksCmd() *cobra.Command {
 					continue
 				}
 				installed++
-				fmt.Printf("Commit guard installed: %s\n", filepath.Join(dir, name))
+				fmt.Printf("Hook installed: %s\n", filepath.Join(dir, name))
 				if _, err := os.Stat(filepath.Join(dir, name+".local")); err == nil {
 					fmt.Printf("Chains your own hook: %s\n", filepath.Join(dir, name+".local"))
 				}
@@ -203,7 +203,7 @@ func newHooksCmd() *cobra.Command {
 			}
 			if installed > 0 {
 				// an install by a pin that knew fewer hooks
-				fmt.Println("The guard is only partly installed (merges are not checked). Run `pin hooks install` again.")
+				fmt.Println("The hooks are only partly installed (an earlier pin wrote fewer of them). Run `pin hooks install` again.")
 				exitCode = 1
 				return
 			}
@@ -261,20 +261,62 @@ func hooksDir() (string, error) {
 
 func hookIsOurs(path string) bool {
 	raw, err := os.ReadFile(path)
-	return err == nil && strings.Contains(string(raw), hookMarker)
+	return err == nil && strings.Contains(string(raw), "# pin-hook: managed by `pin hooks install`")
 }
 
-// guardHooks are the git hooks the guard sits behind. pre-commit covers an
-// ordinary commit; pre-merge-commit covers a merge that git completes on its
-// own, which never runs pre-commit and would otherwise bring another branch's
-// ticket in unchecked. (A fast-forward makes no commit and runs no hook: what
-// arrives that way was committed elsewhere, and CI is the check on it.)
-var guardHooks = []string{"pre-commit", "pre-merge-commit"}
+// pinHook is one git hook pin installs.
+type pinHook struct {
+	name string
+	args string // what pin is run with; "$1" is the hook's first argument
+	// guard hooks stop the commit when pin cannot be found: a check that
+	// silently stops checking is worse than none. The others run after the
+	// fact and simply do nothing without pin.
+	guard bool
+}
 
-// hookScript is one guard hook. It runs the user's own hook of that name
-// first, then the guard. If pin cannot be found it refuses the commit and
-// says why: a privacy guard that silently stops guarding is worse than none.
+// pinHooks are the hooks `pin hooks install` writes.
+//
+// pre-commit covers an ordinary commit; pre-merge-commit covers a merge that
+// git completes on its own, which never runs pre-commit and would otherwise
+// bring another branch's ticket in unchecked. (A fast-forward makes no commit
+// and runs neither: what arrives that way was committed elsewhere, and CI is
+// the check on it.) commit-msg rewrites a ticket number in a Pin: trailer to
+// its key (pin #62). post-commit, post-merge and post-rewrite close the
+// tickets that a commit landing on the default branch finishes.
+var pinHooks = []pinHook{
+	{"pre-commit", "doctor --staged", true},
+	{"pre-merge-commit", "doctor --staged", true},
+	{"commit-msg", `trailers "$1"`, true},
+	{"post-commit", "close-merged --hook", false},
+	{"post-merge", "close-merged --hook", false},
+	// a rebase (and `git pull --rebase`) runs neither of those two
+	{"post-rewrite", `close-merged --hook --rewrite "$1"`, false},
+}
+
+// guardHooks names every hook pin installs.
+var guardHooks = func() []string {
+	names := make([]string, 0, len(pinHooks))
+	for _, h := range pinHooks {
+		names = append(names, h.name)
+	}
+	return names
+}()
+
+// hookScript is one hook. It runs the user's own hook of that name first,
+// then pin.
 func hookScript(pinPath, name string) string {
+	hook := pinHook{name: name, args: "doctor --staged", guard: true}
+	for _, h := range pinHooks {
+		if h.name == name {
+			hook = h
+		}
+	}
+	missing := "  exit 0\n"
+	if hook.guard {
+		missing = "  echo \"pin: the " + name + " hook cannot find pin, so it cannot check this commit.\" >&2\n" +
+			"  echo \"     Install pin, or remove the hook with: rm \\\"$0\\\"\" >&2\n" +
+			"  exit 1\n"
+	}
 	return "#!/bin/sh\n" +
 		hookMarker + "\n" +
 		"hook_dir=$(dirname \"$0\")\n" +
@@ -284,11 +326,9 @@ func hookScript(pinPath, name string) string {
 		"PIN=" + shellQuote(pinPath) + "\n" +
 		"if [ ! -x \"$PIN\" ]; then PIN=$(command -v pin 2>/dev/null); fi\n" +
 		"if [ -z \"$PIN\" ]; then\n" +
-		"  echo \"pin: the commit guard cannot find pin, so it cannot check for private tickets.\" >&2\n" +
-		"  echo \"     Install pin, or remove the guard with: rm \\\"$0\\\"\" >&2\n" +
-		"  exit 1\n" +
+		missing +
 		"fi\n" +
-		"PIN_HOOK=" + name + " exec \"$PIN\" doctor --staged\n"
+		"PIN_HOOK=" + name + " exec \"$PIN\" " + hook.args + "\n"
 }
 
 func shellQuote(s string) string {
@@ -317,7 +357,7 @@ func installHook(pinPath string) error {
 		hook, local := filepath.Join(dir, name), filepath.Join(dir, name+".local")
 		if _, err := os.Stat(hook); err == nil && !hookIsOurs(hook) {
 			if _, err := os.Stat(local); err == nil {
-				return fmt.Errorf("%s and %s both exist and neither is pin's; add `pin doctor --staged` to your own hook by hand", hook, local)
+				return fmt.Errorf("%s and %s both exist and neither is pin's; nothing was installed. Move one of them aside and run `pin hooks install` again", hook, local)
 			}
 		}
 	}
@@ -332,10 +372,11 @@ func installHook(pinPath string) error {
 		if err := os.WriteFile(hook, []byte(hookScript(pinPath, name)), 0755); err != nil {
 			return err
 		}
-		fmt.Printf("Installed commit guard: %s\n", hook)
+		fmt.Printf("Installed hook: %s\n", hook)
 	}
-	fmt.Println("It refuses a commit or merge that holds a private ticket, or a ticket with a credential in it.")
-	fmt.Println("It guards against accidents: --no-verify skips it.")
+	fmt.Println("They refuse a commit or merge that holds a private ticket, or a ticket with a credential in it;")
+	fmt.Println("rewrite a ticket number in a Pin: or Closes-Pin: trailer to its key; and close a ticket when a")
+	fmt.Println("commit with Closes-Pin lands on the default branch. They guard against accidents: --no-verify skips them.")
 	return installMergeDriver(pinPath)
 }
 
