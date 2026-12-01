@@ -135,8 +135,7 @@ func isTaskReady(t *task.Task, taskMap map[int]*task.Task, stateCatalog *config.
 		if !ok {
 			return false // unknown dependency = not ready
 		}
-		canonical := canonicalizeState(stateCatalog, dep.State)
-		if canonical != "DONE" {
+		if stateRole(stateCatalog, dep.State) != "DONE" {
 			return false
 		}
 	}

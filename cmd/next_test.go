@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -41,7 +43,7 @@ func TestRankNextOrder(t *testing.T) {
 		mk(2, "priority 3", task.StateTodo, 3, nil),
 		mk(3, "priority 1", task.StateTodo, 1, nil),
 		mk(4, "priority 1, due soon", task.StateTodo, 1, at(24)),
-		mk(5, "overdue, no priority", task.StateTodo, 0, at(-2)),
+		mk(5, "overdue, no priority", task.StateTodo, 0, at(-26)),
 		mk(6, "more overdue", task.StateTodo, 0, at(-50)),
 		mk(7, "in progress, low", task.StateBegun, 5, nil),
 		mk(8, "priority 3, two wait on it", task.StateTodo, 3, nil),
@@ -78,9 +80,16 @@ func TestRankNextOrder(t *testing.T) {
 	if len(cands) != 8 || cands[0].t.Title != "more overdue" {
 		t.Fatalf("--any --new: %d candidates, first %q", len(cands), cands[0].t.Title)
 	}
-	f := factorsOf(nextCandidate{t: tickets[7], waiting: 2}, "alice@test", now)
-	if strings.Join(f, "; ") != "priority 3; 2 tickets wait on it" {
+	// review finding 6: the blocked dependent (10) is not waiting, so one
+	// ticket waits on 8, not two
+	f := factorsOf(nextCandidate{t: tickets[7], waiting: 1}, "alice@test", now)
+	if strings.Join(f, "; ") != "priority 3; 1 ticket waits on it" {
 		t.Fatalf("factors: %v", f)
+	}
+	for _, c := range cands {
+		if c.t.ID == 8 && c.waiting != 1 {
+			t.Fatalf("a blocked dependent does not count as waiting: %d", c.waiting)
+		}
 	}
 }
 
@@ -96,7 +105,7 @@ func TestNextPicksAndExplains(t *testing.T) {
 	cs.as("alice", "todo", "tidy the readme")
 
 	r := nextJSON(cs, "alice")
-	if titleOf(r) != "write the parser" || r.Ready != 2 || r.Skipped.Waiting != 1 {
+	if titleOf(r) != "write the parser" || r.Ready != 2 || r.Skipped.Waiting != 1 || r.Begun {
 		t.Fatalf("the docs wait on the parser, so the parser is next: %+v", r)
 	}
 	if !strings.Contains(r.Reason, "Priority 2") || !strings.Contains(r.Reason, "1 ticket waits on it") {
@@ -123,7 +132,9 @@ func TestNextPicksAndExplains(t *testing.T) {
 	if r := nextJSON(cs, "alice"); titleOf(r) != "write the docs" || r.Skipped.Held != 1 {
 		t.Fatalf("a ticket bob holds is not alice's next: %+v", r)
 	}
-	if r := nextJSON(cs, "alice", "--any"); titleOf(r) != "tidy the readme" || !strings.Contains(r.Reason, "held by bob@test") {
+	// review finding 2: with --any, bob's work in progress is ranked like any
+	// other ticket (no priority here), not ahead of alice's priority 1
+	if r := nextJSON(cs, "alice", "--any"); titleOf(r) != "write the docs" || r.Ready != 2 {
 		t.Fatalf("--any: %+v", r)
 	}
 	// tags
@@ -133,6 +144,13 @@ func TestNextPicksAndExplains(t *testing.T) {
 	}
 	if r := nextJSON(cs, "alice", "--tag", "nothing-has-this"); r.Task != nil || r.Skipped.Filtered == 0 {
 		t.Fatalf("--tag with no match: %+v", r)
+	}
+	// review finding 12: exact like `pin ls --tag`, and an empty tag is an error
+	if r := nextJSON(cs, "alice", "--tag", "DOCS"); r.Task != nil {
+		t.Fatalf("--tag is exact: %+v", r)
+	}
+	if _, ok := cs.pinTry("alice", "next", "--tag", ""); ok {
+		t.Fatal("an empty --tag is an error")
 	}
 
 	text := cs.pin("alice", "next")
@@ -147,11 +165,12 @@ func TestNextPicksAndExplains(t *testing.T) {
 	}
 }
 
-// --begin claims the pick, and a second ask gets a different ticket.
+// --begin starts something new each time, whoever asks.
 func TestNextBeginClaims(t *testing.T) {
 	cs := newCloneSet(t, "alice")
 	cs.as("alice", "todo", "first job", "pri:1")
 	cs.as("alice", "todo", "second job", "pri:2")
+	cs.as("alice", "todo", "third job", "pri:3")
 
 	r := nextJSON(cs, "alice", "--begin")
 	if titleOf(r) != "first job" || !r.Begun || r.Task.State != task.StateBegun || r.Task.Assignee != "alice@test" {
@@ -161,17 +180,105 @@ func TestNextBeginClaims(t *testing.T) {
 	if !strings.Contains(shown, "State changed from TODO to BEGUN") || !strings.Contains(shown, "Assigned to alice@test") {
 		t.Fatalf("the change is in the log:\n%s", shown)
 	}
-	// asking again gives the same ticket back and changes nothing
-	if r := nextJSON(cs, "alice", "--begin"); titleOf(r) != "first job" || r.Begun {
-		t.Fatalf("a ticket already mine and in progress is returned as it is: %+v", r)
+	// plain next shows the work in progress
+	if r := nextJSON(cs, "alice"); titleOf(r) != "first job" || r.Begun {
+		t.Fatalf("plain next: finish what is started: %+v", r)
 	}
-	// another agent gets the other one
+	// review finding 1: the same actor asking again (two agents on one
+	// machine share a name) gets a different ticket, not the same one back
+	if r := nextJSON(cs, "alice", "--begin"); titleOf(r) != "second job" || !r.Begun {
+		t.Fatalf("--begin always starts something new: %+v", r)
+	}
+	// review finding 2: --any --begin never takes work in progress
 	t.Setenv("PIN_ACTOR", "bob@test")
-	if r := nextJSON(cs, "alice", "--begin"); titleOf(r) != "second job" || r.Task.Assignee != "bob@test" {
-		t.Fatalf("bob gets a different ticket: %+v", r.Task)
+	if r := nextJSON(cs, "alice", "--any", "--begin"); titleOf(r) != "third job" || r.Task.Assignee != "bob@test" {
+		t.Fatalf("bob gets the free ticket, not alice's: %+v", r.Task)
 	}
-	if r := nextJSON(cs, "alice", "--begin"); titleOf(r) != "second job" {
-		t.Fatalf("bob's own ticket in progress: %+v", r.Task)
+	if r := nextJSON(cs, "alice", "--any", "--begin"); r.Task != nil || r.Begun {
+		t.Fatalf("nothing is left to start: %+v", r)
+	}
+}
+
+// Review finding 3: a scope that names its states differently.
+func TestNextWithACustomStateCatalog(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cfgPath := filepath.Join(cs.dir("alice"), ".punchlist", "config.yaml")
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(raw), "ls_state_order:")
+	custom := head + `ls_state_order: [TODO, STARTED, REVIEW, SHIPPED, WONTFIX]
+states:
+  - name: TODO
+    aliases: [todo]
+  - name: STARTED
+    aliases: [begun, BEGUN]
+  - name: REVIEW
+  - name: SHIPPED
+    aliases: [done, DONE]
+  - name: WONTFIX
+    aliases: [notdo, NOTDO]
+`
+	if err := os.WriteFile(cfgPath, []byte(custom), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cs.as("alice", "todo", "one", "pri:2")
+	cs.as("alice", "todo", "two", "pri:1")
+	cs.as("alice", "todo", "three")
+	cs.as("alice", "todo", "four", "depends:3")
+	cs.as("alice", "begun", "2")
+	r := nextJSON(cs, "alice")
+	if titleOf(r) != "two" || !strings.Contains(r.Reason, "in progress") || r.Skipped.Parked != 0 {
+		t.Fatalf("the ticket in progress is picked whatever the state is called: %+v", r)
+	}
+	cs.as("alice", "done", "3")
+	r = nextJSON(cs, "alice", "--new")
+	if r.Skipped.Waiting != 0 || r.Skipped.Parked != 0 || r.Ready != 2 {
+		t.Fatalf("a finished ticket is finished, and what waited on it is ready: %+v", r)
+	}
+	if out := cs.pin("alice", "ls", "--ready", "--json"); !strings.Contains(out, `"four"`) {
+		t.Fatalf("pin ls --ready agrees:\n%s", out)
+	}
+}
+
+// Review findings 4, 5, 8 and 10.
+func TestNextDetails(t *testing.T) {
+	now := time.Date(2026, 12, 1, 7, 3, 0, 0, time.FixedZone("CST", -6*3600))
+	dateOnly := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	noon := time.Date(2026, 12, 1, 12, 0, 0, 0, now.Location())
+	yesterday := time.Date(2026, 11, 30, 12, 0, 0, 0, now.Location())
+	if pastDue(&dateOnly, now) || pastDue(&noon, now) || pastDue(&noon, now.Add(10*time.Hour)) {
+		t.Fatal("a ticket due today is not overdue today")
+	}
+	if !pastDue(&yesterday, now) || !pastDue(&dateOnly, now.Add(24*time.Hour)) {
+		t.Fatal("a ticket due yesterday is overdue")
+	}
+	if !isMine("me", "me@h") || !isMine("me@other", "me@h") || isMine("bob", "me@h") || isMine("", "me@h") {
+		t.Fatal("mine is the same name on any host")
+	}
+	// the same pick in two clones: a tie on created_at goes to the key, not
+	// to a number that is the checkout's own
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := &task.Task{ID: 1, Key: "nhtaub", Title: "from a", State: task.StateTodo, CreatedAt: at, LocalNumber: true}
+	b := &task.Task{ID: 2, Key: "dk4pph", Title: "from b", State: task.StateTodo, CreatedAt: at, LocalNumber: true}
+	one, _ := pickNext([]*task.Task{a, b}, config.DefaultStateCatalog(), "me@h", nil, false, false, now)
+	a.ID, b.ID = 2, 1
+	two, _ := pickNext([]*task.Task{b, a}, config.DefaultStateCatalog(), "me@h", nil, false, false, now)
+	if one[0].t.Key != "dk4pph" || two[0].t.Key != "dk4pph" {
+		t.Fatalf("two clones must pick alike: %s and %s", one[0].t.Key, two[0].t.Key)
+	}
+
+	cs := newCloneSet(t, "alice")
+	cs.as("alice", "todo", "low")
+	cs.as("alice", "todo", "high", "pri:1")
+	cs.as("alice", "assign", "2", "alice") // a bare name
+	if r := nextJSON(cs, "alice"); titleOf(r) != "high" || r.Skipped.Held != 0 {
+		t.Fatalf("a ticket assigned to my bare name is mine: %+v", r)
+	}
+	out := cs.pin("alice", "next", "--json")
+	if !strings.Contains(out, `"begun": false`) {
+		t.Fatalf("begun is always in the reply:\n%s", out)
 	}
 }
 
@@ -190,7 +297,8 @@ func TestNextBeginUnderContention(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			c := pinProcess(bin, cs, "alice", "agent"+itoa(i)+"@test", "next", "--begin", "--new", "--json")
+			// one shared name, as agents on one machine have
+			c := pinProcess(bin, cs, "alice", "agent:claude@test", "next", "--begin", "--json")
 			out, err := c.Output()
 			if err != nil {
 				picked[i] = "error: " + err.Error()

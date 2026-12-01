@@ -536,8 +536,8 @@ func unblockedBy(tickets, waiting []*task.Task, events []event) []event {
 	}
 	finished := map[int]event{} // ticket number -> the latest event that finished it
 	for _, ev := range events {
-		if (ev.Kind == "state" && strings.EqualFold(catalog.Canonicalize(ev.To), "DONE")) || ev.Kind == "closed" {
-			if t, ok := byID[ev.ID]; ok && canonicalizeState(catalog, t.State) == "DONE" {
+		if (ev.Kind == "state" && stateRole(catalog, task.State(ev.To)) == "DONE") || ev.Kind == "closed" {
+			if t, ok := byID[ev.ID]; ok && stateRole(catalog, t.State) == "DONE" {
 				if prev, seen := finished[ev.ID]; !seen || ev.Time.After(prev.Time) {
 					finished[ev.ID] = ev
 				}
@@ -552,7 +552,7 @@ func unblockedBy(tickets, waiting []*task.Task, events []event) []event {
 		if len(t.DepNumbers) == 0 || !isTaskReady(t, byID, catalog) {
 			continue
 		}
-		if state := canonicalizeState(catalog, t.State); state != "TODO" && state != "BEGUN" {
+		if role := stateRole(catalog, t.State); role != "TODO" && role != "BEGUN" {
 			continue
 		}
 		var last *event

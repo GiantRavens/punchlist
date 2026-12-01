@@ -27,6 +27,23 @@ func canonicalizeState(catalog *config.StateCatalog, state task.State) string {
 	return catalog.Canonicalize(string(state))
 }
 
+// stateRoles are the states pin's own logic knows by what they mean.
+var stateRoles = []string{"TODO", "BEGUN", "DONE", "NOTDO", "PROPOSED", "BLOCKED", "DEFER", "FOLLOWUP"}
+
+// stateRole says what a ticket's state means, whatever the scope calls it: a
+// catalog may name its in-progress state STARTED with BEGUN as an alias, and
+// its finished one SHIPPED. Comparing a canonical name with the literal
+// "BEGUN" or "DONE" is wrong there (pin #22 review). A state with no role
+// pin knows (BACKLOG, REVIEW) gives "".
+func stateRole(catalog *config.StateCatalog, state task.State) string {
+	for _, role := range stateRoles {
+		if compareState(catalog, state, role) {
+			return role
+		}
+	}
+	return ""
+}
+
 func compareState(catalog *config.StateCatalog, state task.State, filter string) bool {
 	if filter == "" {
 		return true
