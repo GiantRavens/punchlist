@@ -55,12 +55,17 @@ func newKeysCmd() *cobra.Command {
 			tasksPath := filepath.Join(root, "tasks")
 			total := 0
 			_ = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, err error) error {
-				if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".md") {
+				if err == nil && !d.IsDir() && strings.HasSuffix(d.Name(), ".md") && !shadowedByPrivate(tasksPath, path) {
 					total++
 				}
 				return nil
 			})
-			keyed := len(scanKeys(tasksPath))
+			keyed := 0
+			for _, kt := range scanKeys(tasksPath) {
+				if !shadowedByPrivate(tasksPath, kt.Path) {
+					keyed++
+				}
+			}
 			state := "off"
 			if keysEnabled(root) {
 				state = "on"

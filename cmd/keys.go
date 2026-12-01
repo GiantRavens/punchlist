@@ -251,6 +251,7 @@ var keyScanCache = map[string][]keyedTask{}
 
 func resetKeyScanCache() {
 	keyScanCache = map[string][]keyedTask{}
+	twinCache = map[string]map[string]string{}
 	resetIndexCache()
 }
 
@@ -277,6 +278,9 @@ func keyMatches(token string) (exact, prefixHits []keyedTask) {
 		return nil, nil
 	}
 	for _, kt := range cachedKeys(tasksPath) {
+		if strings.HasPrefix(kt.Key, token) && shadowedByPrivate(tasksPath, kt.Path) {
+			continue // the leftover shared copy of a ticket that is private here
+		}
 		switch {
 		case kt.Key == token:
 			exact = append(exact, kt)
@@ -305,15 +309,6 @@ func resolveKeyToken(token string, allowPrefix bool) (int, error) {
 	case len(exact) == 1:
 		return numberOfKeyed(exact[0])
 	case len(exact) > 1:
-		if root, err := punchlistRoot(); err == nil && len(exact) == 2 {
-			if private, ok := privateTwin(root, []string{exact[0].Path, exact[1].Path}); ok {
-				for _, kt := range exact {
-					if kt.Path == private {
-						return numberOfKeyed(kt)
-					}
-				}
-			}
-		}
 		return 0, fmt.Errorf("%w: key %q is held by %d tasks: %s; `pin doctor` reports duplicate_key, and the task that arrived later must take a new key", errAmbiguousKey, token, len(exact), describeKeyed(exact))
 	case len(prefixHits) == 0:
 		return 0, fmt.Errorf("invalid task ID: %s", token)

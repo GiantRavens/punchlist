@@ -302,24 +302,18 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	// created in between.
 	keysBegan := keysBeganAt(root)
 
-	// a shared file whose name is also under tasks/private, with the same
-	// identity: the leftover of a checkout, reported once and not as a
-	// duplicate
+	// one ticket in two places (privateTwins): reported once, on the shared
+	// copy, and not as a duplicate
 	privateCopy := map[string]string{}
-	{
-		byName := map[string]checkedTask{}
-		for _, ct := range tasks {
-			if isPrivatePath(root, ct.path) {
-				byName[filepath.Base(ct.path)] = ct
-			}
-		}
-		for _, ct := range tasks {
-			if isPrivatePath(root, ct.path) {
-				continue
-			}
-			if p, ok := byName[filepath.Base(ct.path)]; ok && p.tsk.Key == ct.tsk.Key && (p.tsk.Key != "" || p.tsk.ID == ct.tsk.ID) {
-				privateCopy[ct.path] = p.rel
-			}
+	leftoverRel := map[string]bool{}
+	relOf := map[string]string{}
+	for _, ct := range tasks {
+		relOf[ct.path] = ct.rel
+	}
+	for shared, private := range privateTwins(root) {
+		if rel, ok := relOf[private]; ok {
+			privateCopy[shared] = rel
+			leftoverRel[relOf[shared]] = true
 		}
 	}
 
@@ -516,6 +510,9 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			for i, f := range report.Findings {
 				if !f.Fixable || (f.Check != "duplicate_section" && f.Check != "loose_list") {
 					continue
+				}
+				if leftoverRel[f.File] {
+					continue // the tracked copy of a ticket that is private here is left as git has it
 				}
 				heading := "## Log"
 				if strings.Contains(f.Detail, "## Notes") {

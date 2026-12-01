@@ -485,6 +485,18 @@ func fileForLocalNumber(root string, id int) (path string, ok bool, err error) {
 		if private, ok := privateTwin(root, matches); ok {
 			return private, true, nil
 		}
+		// a file that merely carries the key in its name (a stray copy that
+		// is no ticket, or another ticket's file renamed by hand) is not a
+		// second holder: only what says so inside counts
+		var holders []string
+		for _, m := range matches {
+			if k, _, _, ok := readIdentity(m); ok && k == key {
+				holders = append(holders, m)
+			}
+		}
+		if len(holders) == 1 {
+			return holders[0], true, nil
+		}
 		return "", true, fmt.Errorf("task %d: key %s is held by %d files: %s; `pin doctor` reports duplicate_key", id, key, len(matches), strings.Join(matches, ", "))
 	}
 }
