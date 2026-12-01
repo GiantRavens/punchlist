@@ -143,7 +143,7 @@ func newAssignCmd() *cobra.Command {
 					continue
 				}
 				was := assignTask(t, who)
-				if err := t.Write(paths[i]); err != nil {
+				if err := writeTaskChecked(t, paths[i]); err != nil {
 					failf("Error writing task %d: %v\n", id, err)
 					continue
 				}

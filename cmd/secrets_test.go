@@ -128,6 +128,31 @@ func runBuiltPin(cs *cloneSet, bin, name string, args ...string) (string, error)
 	return string(out), err
 }
 
+// handNote puts a note into a ticket the way an editor, or a pin older than
+// 1.4.0, would: straight into the file. `pin note` refuses a credential on a
+// ticket that travels (pin #68), and these tests are about what the later
+// checks do when one got in anyway.
+func handNote(cs *cloneSet, name, id, text string) {
+	cs.t.Helper()
+	var path string
+	for _, line := range strings.Split(cs.pin(name, "show", id), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Path: "); ok {
+			path = strings.TrimSpace(rest)
+		}
+	}
+	if path == "" {
+		cs.t.Fatalf("no path for ticket %s", id)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		cs.t.Fatal(err)
+	}
+	body := strings.TrimRight(string(raw), "\n") + "\n- 2026-01-02T03:04:05Z: " + text + "\n"
+	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+		cs.t.Fatal(err)
+	}
+}
+
 // lineOf is the 1-based line of a file that holds needle.
 func lineOf(t *testing.T, path, needle string) int {
 	t.Helper()
@@ -175,7 +200,7 @@ func TestShareRefusesTicketHoldingCredential(t *testing.T) {
 	}
 	for _, want := range []string{
 		"task 1 cannot be shared",
-		fmt.Sprintf("line %d looks like a AWS access key id", awsLine),
+		fmt.Sprintf("line %d looks like an AWS access key id", awsLine),
 		fmt.Sprintf("line %d looks like a private key", pemLine),
 		"nothing was moved",
 		"--allow-flagged",
@@ -268,7 +293,7 @@ func TestHookRefusesStagedCredential(t *testing.T) {
 	rel := "tasks/001-wire-the-webhook.md"
 	path := filepath.Join(cs.dir("alice"), rel)
 	clean, _ := os.ReadFile(path)
-	cs.pin("alice", "note", "1", "use "+fakeGitHub+" for now")
+	handNote(cs, "alice", "1", "use "+fakeGitHub+" for now")
 	line := lineOf(t, path, fakeGitHub)
 	cs.git("alice", "add", rel)
 	// put the working file back: only the index holds the token now, so a
@@ -358,7 +383,7 @@ func TestOverrideSharesAFlaggedTicketAndIsRecorded(t *testing.T) {
 	}
 
 	// a credential added afterwards is a new question
-	cs.pin("alice", "note", "2", "and the real key is "+fakeAWSKey)
+	handNote(cs, "alice", "2", "and the real key is "+fakeAWSKey)
 	cs.git("alice", "add", "-A")
 	out, err := cs.gitTry("alice", "commit", "-m", "oops")
 	if err == nil || !strings.Contains(out, "AWS access key id") {
@@ -387,7 +412,7 @@ func TestStagedGuardAuditsTrackedTicketsWhenNothingIsPending(t *testing.T) {
 	cs.pin("alice", "todo", "committed without a hook")
 	cs.pin("alice", "share", "--init")
 	cs.pin("alice", "share", "1")
-	cs.pin("alice", "note", "1", "slack "+fakeSlack)
+	handNote(cs, "alice", "1", "slack "+fakeSlack)
 	// a vendored folder that only looks like a scope is not pin's business
 	other := filepath.Join(cs.dir("alice"), "vendor", "thing", "tasks", "notes.md")
 	os.MkdirAll(filepath.Dir(other), 0755)
@@ -625,7 +650,7 @@ func TestGuardChecksAMergeGitCompletesItself(t *testing.T) {
 
 	// bob has no hook and commits a token
 	cs.pin("bob", "todo", "bobs ticket")
-	cs.pin("bob", "note", "1", "deploy with "+fakeGitHub)
+	handNote(cs, "bob", "1", "deploy with "+fakeGitHub)
 	cs.commitAll("bob", "a ticket with a token")
 	cs.push("bob")
 
@@ -700,7 +725,7 @@ func TestShareOfAnAlreadySharedFlaggedTicketIsRefused(t *testing.T) {
 	cs.pin("alice", "todo", "depends on nothing")
 	cs.pin("alice", "share", "--init")
 	cs.pin("alice", "share", "1")
-	cs.pin("alice", "note", "1", "key "+fakeAWSKey)
+	handNote(cs, "alice", "1", "key "+fakeAWSKey)
 	for _, args := range [][]string{{"share", "1"}, {"share", "1", "--dry-run"}} {
 		if out, ok := cs.pinTry("alice", args...); ok {
 			t.Errorf("pin %s on a shared, flagged ticket should fail:\n%s", strings.Join(args, " "), out)
