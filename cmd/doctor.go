@@ -159,6 +159,10 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	// sharing (pin #57): which ids are private, so a shared ticket that
 	// depends on one can be named
 	collab, sharing := sharingScope(root)
+	var triageWas func(*task.Task) bool
+	if collab.Triage {
+		triageWas = triageBaseline(root, collab)
+	}
 	var allTasks []*task.Task
 	for _, ct := range tasks {
 		allTasks = append(allTasks, ct.tsk)
@@ -343,14 +347,16 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			flag("key_missing", "warning", "no key, though this scope was already minting keys when the task was created; a pin older than 1.4.0 is creating tasks here or stripping keys on rewrite (`pin keys --apply` gives it its key back)", false)
 		}
 
-		if triageBypassed(root, collab, t) {
+		if triageBypassed(root, collab, t, triageWas) {
 			by := creatorOf(t)
 			if by == "" {
 				by = "someone not named in its log"
 			}
-			flag("triage_bypassed", "warning", fmt.Sprintf("this scope triages new tickets, and this one (made by %s, now %s) has no log line by a maintainer (%s). Look at it, then accept it with any logged change (`pin todo ID`, `pin pri ID N`, `pin assign ID WHO`) or decline it with `pin notdo ID`", by, t.State, strings.Join(collab.Maintainers, ", ")), false)
+			flag("triage_bypassed", "warning", fmt.Sprintf("this scope triages new tickets, and this one (made by %s, now %s) was not put into the backlog by a maintainer (%s). Look at it, then `pin triage accept ID` as a maintainer, or decline it with `pin notdo ID`", by, t.State, strings.Join(collab.Maintainers, ", ")), false)
 		}
-		if t.From != "" && fromTask(allTasks, t.From) == nil {
+		// in a scope that shares, a from: may name a ticket private to
+		// another clone, which is not a fault; elsewhere it is a loose end
+		if t.From != "" && !sharing && fromTask(allTasks, t.From) == nil {
 			flag("from_not_found", "info", fmt.Sprintf("from: %s names no ticket in this checkout (private in another clone, or removed)", t.From), false)
 		}
 

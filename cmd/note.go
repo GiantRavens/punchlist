@@ -49,6 +49,12 @@ func newNoteCmd() *cobra.Command {
 				return
 			}
 
+			if !private {
+				if err := checkSectionProse("a note", args[1]); err != nil {
+					failf("%v\n", err)
+					return
+				}
+			}
 			if private {
 				root, key, err := privateNotesFor(t, true)
 				if err != nil {
