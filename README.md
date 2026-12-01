@@ -565,6 +565,8 @@ pin hooks install            # commit and merge guard: refuses a private ticket 
 pin doctor --staged          # the same check, for CI
 ```
 
+If you make a ticket private on one branch and then check out another that still carries it, git puts the tracked copy back beside your private one. pin keeps working: it uses the private copy, lists the ticket once, and `pin doctor` reports `shared_and_private` with the way out (`git rm` the tracked copy on that branch too, or delete the private copy to keep it shared there).
+
 A shared ticket cannot depend on a private one. `pin share` moves the whole file, notes and log included, so read a ticket before you commit it. Sharing cannot be undone once pushed: `pin private` stops future changes leaving, but the history and every clone keep what was committed. The hook guards against accidents (it is per clone, and `--no-verify` skips it), and pin itself never stages, commits or pushes.
 
 **Who is on it.** A ticket carries its assignee, and taking a ticket is what claims it.

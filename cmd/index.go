@@ -482,6 +482,9 @@ func fileForLocalNumber(root string, id int) (path string, ok bool, err error) {
 	case 0:
 		return "", true, fmt.Errorf("task %d (%s) is no longer in this scope: %s", id, key, whereDidItGo(root, key))
 	default:
+		if private, ok := privateTwin(root, matches); ok {
+			return private, true, nil
+		}
 		return "", true, fmt.Errorf("task %d: key %s is held by %d files: %s; `pin doctor` reports duplicate_key", id, key, len(matches), strings.Join(matches, ", "))
 	}
 }
