@@ -252,6 +252,12 @@ func removeNoteItem(body string, targetIndex int) (string, string, error) {
 
 	lines = append(lines[:start], lines[end:]...)
 	newSection := strings.Join(lines, "\n")
+	// the last note takes the heading with it: a bare "## Notes" is a
+	// section that says nothing (pin #51)
+	rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(newSection), "## Notes"))
+	if rest == "" {
+		newSection = ""
+	}
 	newBody := joinBlocks(before, newSection, after)
 	return newBody, removedText, nil
 }
