@@ -67,6 +67,10 @@ func newDoctorCmd() *cobra.Command {
 				}
 				return err
 			}
+			// a finding may quote a line of a ticket; none may repeat a secret
+			for i := range report.Findings {
+				report.Findings[i].Detail = redactSecrets(report.Findings[i].Detail)
+			}
 			if jsonOut {
 				out, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
@@ -92,7 +96,7 @@ func newDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit findings as JSON")
 	cmd.Flags().BoolVar(&fix, "fix", false, "apply mechanically safe repairs")
-	cmd.Flags().BoolVar(&staged, "staged", false, "check the git index for private tickets instead (the commit guard; exits 1 if any are staged)")
+	cmd.Flags().BoolVar(&staged, "staged", false, "check the git index instead: private tickets, machine-local state, and credentials in ticket text (the commit guard; exits 1 on any)")
 	return cmd
 }
 
@@ -260,6 +264,15 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			}
 		}
 
+		// pin #66: a ticket in the tracked folder is one commit from leaving
+		if sharing && !isPrivatePath(root, ct.path) {
+			if raw, readErr := os.ReadFile(ct.path); readErr == nil {
+				if hits := unallowedHits(scanSecrets(string(raw)), t.ScanAllow); len(hits) > 0 {
+					flag("credential_in_shared_ticket", "error", describeHits(hits)+"; take it out and say where it lives (rotate it if the ticket was ever pushed), or record a false positive with `pin share ID --allow-flagged`", false)
+				}
+			}
+		}
+
 		if t.CreatedAt.IsZero() {
 			flag("zero_timestamp", "warning", "created_at missing or unparseable", false)
 		}
@@ -289,7 +302,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		if h1 := firstH1(t.Body); h1 != "" && t.Title != "" {
 			titleNorm := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(t.Title), "..."), "…")
 			if !strings.HasPrefix(h1, titleNorm) && !strings.HasPrefix(titleNorm, h1) {
-				flag("title_divergence", "warning", fmt.Sprintf("H1 %q != frontmatter title %q", truncateWithEllipsis(h1, 50), truncateWithEllipsis(t.Title, 50)), false)
+				flag("title_divergence", "warning", fmt.Sprintf("H1 %q != frontmatter title %q", truncateWithEllipsis(redactSecrets(h1), 50), truncateWithEllipsis(redactSecrets(t.Title), 50)), false)
 			}
 		}
 
@@ -300,7 +313,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 					continue
 				}
 				if !strings.HasPrefix(trimmed, "- ") {
-					flag("log_noise", "warning", fmt.Sprintf("non-entry line in Log: %q", truncateWithEllipsis(trimmed, 60)), false)
+					flag("log_noise", "warning", fmt.Sprintf("non-entry line in Log: %q", truncateWithEllipsis(redactSecrets(trimmed), 60)), false)
 					break
 				}
 			}

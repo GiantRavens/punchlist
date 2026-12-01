@@ -95,16 +95,20 @@ pin, punchlist
 | `due` | Set or change a task due date |
 | `edit` | Open a task in your editor |
 | `help` | Help about any command |
+| `hooks` | Show whether the commit guard is installed in this repo |
 | `init` | Initialize a new punchlist project |
+| `keys` | Show whether new tasks in this scope are born with a key |
 | `ls` | List tasks |
 | `meta` | View or set metadata on a task |
 | `notdo` | Mark a task as not to do |
 | `note` | Add a note to a task (or `note ls`/`note rm`) |
 | `pri` | Set or clear the priority on one or more tasks (0 clears) |
+| `private` | Move tickets into tasks/private so git no longer carries them |
 | `problem` | Set the ## Problem section (shortcut for `pin section set <id> Problem`) |
 | `renumber` | Give a task file a fresh id (repairs duplicate ids from synced stores) |
 | `search` | Search tasks by text |
 | `section` | Set or append prose in a task section (Problem, Approach, or any custom heading) |
+| `share` | Move tickets out of tasks/private so they travel with the repo |
 | `show` | Show a task in detail |
 | `start` | Start a task |
 | `tag` | Add tags to one or more tasks (or `tag set`/`tag rm`) |
