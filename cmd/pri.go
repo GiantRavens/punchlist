@@ -50,6 +50,12 @@ func newPriCmd() *cobra.Command {
 				failf("Invalid priority %q: must be an integer (0 clears)\n", priArg)
 				return
 			}
+			// the range create has always enforced; without it here a typo
+			// (`pin pri 12 99`) made a priority nothing else would accept
+			if newPri < 0 || newPri > 10 {
+				failf("Invalid priority %d: must be between 0 and 10 (0 clears)\n", newPri)
+				return
+			}
 
 			idArgs := args[:len(args)-1]
 			ids := make([]int, 0, len(idArgs))

@@ -76,6 +76,12 @@ Zsh cwd hook snippet (optional, for prompt or env):
 		Long:              longDesc,
 		ValidArgsFunction: rootArgCompletion,
 		Version:           Version,
+		// cobra's own "Error:" line quotes the argument it rejects, which may
+		// be a credential someone pasted; Execute prints the error masked.
+		// And a usage dump after a bad value buries the one line that says
+		// what was wrong.
+		SilenceErrors: true,
+		SilenceUsage:  true,
 	}
 	cmd.SetVersionTemplate("pin {{.Version}}\n")
 	cmd.PersistentPreRunE = acquireCommandWriteLock
@@ -209,7 +215,7 @@ func Execute() {
 		if printNotPunchlistError(err) {
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "Whoops. There was an error while executing your CLI '%s'", err)
+		fmt.Fprintln(os.Stderr, redactSecrets(fmt.Sprintf("Error: %v", err)))
 		os.Exit(1)
 	}
 	// error paths inside Run funcs record failure via failf instead of

@@ -244,7 +244,7 @@ pin set 12 --due "next friday" --assign carol --rm-tag blocked
 pin set 12 --tags "" --unassign                   # clear the tags and the assignee
 ```
 
-`pin set` checks every value before it writes anything, takes the write lock once and writes the ticket once. If one value is refused (an unknown state, a priority out of range, a note the credential scan stops), nothing changes and the error names the field. The log gets the same line per field that the single commands write. `--private-note` adds a note kept off the ticket. This is what the MCP's `punchlist_update` runs.
+`pin set` checks every value before it writes anything, takes the write lock once and writes the ticket once. If one value is refused (an unknown state, a priority out of range, a note the credential scan stops), nothing changes and the error names the field (the credential scan names the line it stopped at). The log gets the same line per field that the single commands write. `--private-note` adds a note kept off the ticket. This is what the MCP's `punchlist_update` runs.
 
 ### Multiple task selection
 
@@ -626,7 +626,7 @@ With `pin hooks install`, a number in either trailer is rewritten to the ticket'
 ```bash
 pin triage on alice bob     # start triaging; alice and bob accept tickets (default: you)
 pin triage                  # what is waiting, and who proposed it (--json)
-pin todo 31                 # accept: it joins the backlog
+pin triage accept 31        # accept: it moves to TODO and joins the backlog (pin todo 31 does too)
 pin notdo 31                # decline
 pin triage add carol        # also: rm NAME, off
 pin propose "maybe a dark mode"   # anyone can propose by hand, in any scope
@@ -634,7 +634,7 @@ pin propose "maybe a dark mode"   # anyone can propose by hand, in any scope
 
 A PROPOSED ticket is not in `pin ls --ready` and `pin next` never picks it, whatever its priority. In a sharing scope triage is about what travels: a private ticket is born as asked, and `pin share` is what proposes it. A maintainer is an actor name as on a log line: a bare name matches that person on any host, `name@host` exactly. The setting lives in `.punchlist/collab.yaml`, so it travels with the repo.
 
-Triage is advisory, like a claim, because pin cannot know who is typing. Anyone can move a PROPOSED ticket on; the log records who did, the command says so, and `pin doctor` lists an open ticket that no maintainer has touched (`triage_bypassed`) until one makes any logged change to it. PROPOSED is built in: a scope whose `config.yaml` lists its own states has it too, unless it already uses the name.
+Triage is advisory, like a claim, because pin cannot know who is typing. Anyone can move a PROPOSED ticket on; the log records who did, the command says so, and `pin doctor` lists an open ticket that no maintainer has accepted (`triage_bypassed`). Accepted means a maintainer created it, moved it into TODO or BEGUN, or ran `pin triage accept` on it; a maintainer's priority, note or assignment on a waiting ticket is not acceptance. An accepted ticket stays accepted while people work it, and stops being so when it is declined or proposed again. Tickets already in the scope when triage was switched on are not judged: in a git repo that is the tickets in the commit that turned it on, so a ticket written on a branch last week and merged today is judged as the new arrival it is. An agent (`agent:NAME`) is not the person NAME, and `pin triage on` run by an agent asks for the maintainers by name. PROPOSED is built in: a scope whose `config.yaml` lists its own states has it too, unless it already uses the name.
 
 **Where a ticket came from.** A ticket found while working another records it: `pin todo "the importer drops empty rows" from:12`. The link is stored as the other ticket's key (`from: k7f3qa`), or its number where the scope has no keys, and is never changed. `pin show` prints `From:` on the ticket and `Spawned:` on the one it came from, `pin deps` lists both with titles, and `--json` carries `from` (and `spawned` on `pin show`). A `from:` that names no ticket is refused.
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"punchlist/task"
@@ -399,6 +400,7 @@ func applyKeyMigration(p *keyMigrationPlan) error {
 		if deps := p.repoint[m.path]; len(deps) > 0 {
 			repointDeps(t, deps, p.keyOf)
 		}
+		repointFrom(t, p.keyOf)
 		if err := t.Write(m.newPath); err != nil {
 			return fmt.Errorf("moved to %s but failed to rewrite it: %w", m.newPath, err)
 		}
@@ -426,6 +428,19 @@ func applyKeyMigration(p *keyMigrationPlan) error {
 	resetKeyScanCache()
 	resetIndexCache()
 	return nil
+}
+
+// repointFrom rewrites a from: that holds a shared number to the key that
+// number now has. Left as a number it would be read through legacy_id, and
+// name another ticket the day two tickets claim one legacy number.
+func repointFrom(t *task.Task, keyOf map[int]string) {
+	n, err := strconv.Atoi(strings.TrimSpace(t.From))
+	if err != nil {
+		return
+	}
+	if key, ok := keyOf[n]; ok {
+		t.From = key
+	}
 }
 
 // repointDeps moves the named numbers from depends_on to depends_on_keys.

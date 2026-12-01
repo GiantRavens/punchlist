@@ -152,6 +152,20 @@ func BuildStateCatalog(cfg *Config) (*StateCatalog, error) {
 		stateNames[nameKey] = struct{}{}
 		stateByToken[nameKey] = name
 	}
+	// PROPOSED, where the scope's own order does not place it, goes before
+	// the parked and closed states: after DONE it reads as finished
+	if !containsToken(normalizedOrder, "PROPOSED") && stateByToken["PROPOSED"] == "PROPOSED" {
+		at := len(normalizedOrder)
+		for i, name := range normalizedOrder {
+			switch stateByToken[strings.ToUpper(name)] {
+			case stateByToken["DEFER"], stateByToken["NOTDO"], stateByToken["DONE"]:
+				if stateByToken[strings.ToUpper(name)] != "" && i < at {
+					at = i
+				}
+			}
+		}
+		normalizedOrder = append(normalizedOrder[:at:at], append([]string{"PROPOSED"}, normalizedOrder[at:]...)...)
+	}
 	// ensure every defined state appears in ordering
 	for _, st := range states {
 		nameKey := strings.ToUpper(st.Name)

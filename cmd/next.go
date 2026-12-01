@@ -337,13 +337,17 @@ func newNextCmd() *cobra.Command {
 				failf("--tag needs a tag\n")
 				return
 			}
-			for i, tag := range tags {
-				tags[i] = strings.TrimSpace(tag)
-				if tags[i] == "" {
-					failf("--tag needs a tag\n")
-					return
+			var split []string
+			for _, arg := range tags {
+				for _, tag := range strings.Split(arg, ",") {
+					if tag = strings.TrimSpace(tag); tag == "" {
+						failf("--tag needs a tag\n")
+						return
+					}
+					split = append(split, tag)
 				}
 			}
+			tags = split
 			// --begin starts something: it never hands back a ticket already
 			// in progress. Two agents on one machine share one actor name,
 			// so "in progress and yours" would give them both the same one.
@@ -424,7 +428,7 @@ func newNextCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "print JSON: {task, reason, factors, ready, skipped, begun}")
-	cmd.Flags().StringSliceVar(&tags, "tag", nil, "pick only among tickets with one of these tags (exact, as `pin ls --tag`)")
+	cmd.Flags().StringArrayVar(&tags, "tag", nil, "pick only among tickets with one of these tags (exact, as `pin ls --tag`)")
 	cmd.Flags().BoolVar(&anyone, "any", false, "also consider tickets assigned to someone else")
 	cmd.Flags().BoolVar(&fresh, "new", false, "pass over tickets already in progress: pick something to start")
 	cmd.Flags().BoolVar(&begin, "begin", false, "start something new: move the pick to BEGUN and assign it to you")

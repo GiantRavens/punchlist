@@ -96,7 +96,7 @@ def _pin_version() -> tuple:
             out = subprocess.run([_pin_bin(), "version"], capture_output=True, text=True).stdout
             m = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
             _PIN_VERSION = tuple(int(x) for x in m.groups()) if m else (0,)
-        except FileNotFoundError:
+        except OSError:
             _PIN_VERSION = (0,)
     return _PIN_VERSION
 
@@ -110,8 +110,10 @@ class PinRefused(RuntimeError):
 _WARNINGS: list[str] = []
 
 
-def _run_pin(domain: "PunchlistDomain", argv: list[str]) -> str:
-    """Run one `pin` mutation inside the domain's directory, returning stdout.
+def _run_pin(domain: "PunchlistDomain", argv: list[str], read: bool = False) -> str:
+    """Run one `pin` command inside the domain's directory, returning stdout.
+    `read=True` is for a command that changes nothing: the min_pin gate, which
+    exists to keep an older pin from writing, does not apply to it.
 
     `pin` resolves its scope by walking up from the working directory to the
     nearest .punchlist/, so the domain directory (which holds that store) IS
@@ -122,7 +124,7 @@ def _run_pin(domain: "PunchlistDomain", argv: list[str]) -> str:
     # write it. An older pin does not know the private folder and would write
     # a new ticket to the shared one, so no write goes out through one: not
     # even a write that passes no new flag.
-    needed = domain.min_pin
+    needed = None if read else domain.min_pin
     if needed and _pin_version() < needed:
         raise RuntimeError(
             f"domain '{domain.name}' needs pin {'.'.join(map(str, needed))} or later to write; "
@@ -238,8 +240,11 @@ class PunchlistDomain:
                 elif isinstance(s, str):
                     names.append(s)
             if names:
-                return names
-        return self.config.get("ls_state_order", DEFAULT_STATES)
+                # PROPOSED is built into pin 1.4.0: valid here whether or not
+                # the scope's own list names it
+                return names if "PROPOSED" in names else names + ["PROPOSED"]
+        order = list(self.config.get("ls_state_order", DEFAULT_STATES))
+        return order if "PROPOSED" in order else order + ["PROPOSED"]
 
     @property
     def state_aliases(self) -> dict[str, str]:
@@ -1085,15 +1090,25 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
             # Private notes (pin #67) live off the ticket, in a file only pin
             # reads: the key check and the conflict-copy handling are pin's.
             # They are this machine's; another clone's reply has none.
-            if domain.sharing and _pin_version() >= (1, 4, 0):
-                try:
-                    shown = json.loads(_run_pin(domain, ["show", str(args["id"]), "--json"]))
-                    if shown.get("private_notes"):
-                        out["private_notes"] = shown["private_notes"]
-                    if shown.get("spawned"):
-                        out["spawned"] = shown["spawned"]
-                except (RuntimeError, ValueError):
-                    pass  # the ticket itself was read; the extras are best effort
+            # So are the tickets this one spawned (pin #63), which take a scan
+            # of the scope to find. Both are extras on a read that has already
+            # succeeded: whatever goes wrong fetching them, the ticket is
+            # returned, with a line saying what is missing.
+            try:
+                if _pin_version() >= (1, 4, 0):
+                    shown = json.loads(
+                        _run_pin(domain, ["show", str(args["id"]), "--json"], read=True)
+                    )
+                    if isinstance(shown, dict):
+                        if shown.get("private_notes"):
+                            out["private_notes"] = shown["private_notes"]
+                        if shown.get("spawned"):
+                            out["spawned"] = shown["spawned"]
+            except Exception as e:  # noqa: BLE001 - best effort by design
+                out["extras_unavailable"] = (
+                    "private_notes and spawned could not be read through pin: "
+                    f"{type(e).__name__}"
+                )
             return out
 
         # -- punchlist_search --
@@ -1291,7 +1306,7 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                 return reply
 
             if args.get("private_note"):
-                raise RuntimeError(
+                raise ValueError(
                     "private_note needs pin 1.4.0 or later; "
                     f"{_pin_bin()} reports {'.'.join(map(str, _pin_version()))}"
                 )

@@ -53,6 +53,25 @@ func actorName(actor string) string {
 	return name
 }
 
+// assigneeName checks what was typed as a person to assign to, for `pin
+// assign` and `pin set --assign` alike.
+func assigneeName(arg string) (string, error) {
+	who := sanitizeActor(arg)
+	if who == "" || strings.HasPrefix(who, "@") {
+		return "", fmt.Errorf("%q is not a name pin can record", arg)
+	}
+	// `pin assign 4 5` is someone who forgot the name, not a person called 5
+	named := isExactKey(strings.ToLower(who))
+	if n, numErr := strconv.Atoi(who); numErr == nil {
+		_, findErr := findTaskFile(n)
+		named = findErr == nil // a number with no ticket behind it may be a staff id
+	}
+	if named {
+		return "", fmt.Errorf("%q names a ticket, not a person", who)
+	}
+	return who, nil
+}
+
 // assigneeMatches reports whether an assignee is the person asked for. A
 // full actor (name@host) must match exactly; a bare name matches that person
 // on any host.
@@ -94,21 +113,10 @@ func newAssignCmd() *cobra.Command {
 					failf("Say who: pin assign ID... WHO (or --me, or --clear)\n")
 					return
 				}
-				who = sanitizeActor(args[len(args)-1])
 				idArgs = args[:len(args)-1]
-				if who == "" || strings.HasPrefix(who, "@") {
-					failf("%q is not a name pin can record\n", args[len(args)-1])
-					return
-				}
-				// `pin assign 4 5` is someone who forgot the name, not a
-				// person called 5
-				named := isExactKey(strings.ToLower(who))
-				if n, numErr := strconv.Atoi(who); numErr == nil {
-					_, findErr := findTaskFile(n)
-					named = findErr == nil // a number with no ticket behind it may be a staff id
-				}
-				if named {
-					failf("%q names a ticket, not a person. Say who: pin assign ID... WHO (or --me, or --clear)\n", who)
+				var nameErr error
+				if who, nameErr = assigneeName(args[len(args)-1]); nameErr != nil {
+					failf("%v. Say who: pin assign ID... WHO (or --me, or --clear)\n", nameErr)
 					return
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,7 +61,26 @@ func openState(state task.State) bool {
 	return role == "TODO" || role == "BEGUN"
 }
 
-const proposedNote = "this scope triages new tickets, and you are not one of its maintainers. A maintainer accepts it with `pin todo ID` or declines it with `pin notdo ID`."
+const proposedNote = "this scope triages new tickets, and you are not one of its maintainers. A maintainer accepts it with `pin triage accept ID` (or `pin todo ID`), or declines it with `pin notdo ID`."
+
+// stateRoleOf is stateRole with the scope's own catalog.
+func stateRoleOf(state task.State) string {
+	catalog, err := loadStateCatalog()
+	if err != nil {
+		return strings.ToUpper(string(state))
+	}
+	return stateRole(catalog, state)
+}
+
+// proposedState is PROPOSED as this scope spells it.
+func proposedState() task.State {
+	if catalog, err := loadStateCatalog(); err == nil {
+		if name, ok := catalog.Resolve(string(task.StateProposed)); ok {
+			return task.State(name)
+		}
+	}
+	return task.StateProposed
+}
 
 // creatorOf is the actor on a ticket's "Created task" line, or "".
 func creatorOf(t *task.Task) string {
@@ -74,32 +94,112 @@ func creatorOf(t *task.Task) string {
 	return ""
 }
 
-// touchedByMaintainer reports whether any log line of the ticket was written
-// by a maintainer: a state change, an assignment, a priority. Any of them
-// shows the ticket was seen.
-func touchedByMaintainer(c collabSettings, t *task.Task) bool {
-	for _, e := range logEntriesOf(t) {
-		first, _, _ := strings.Cut(e.text, "\n")
-		if actor, _ := logLineActor(first); actor != "" && maintainerMatch(c, actor) {
-			return true
-		}
-	}
-	return false
-}
+// triageAcceptedNote is the log line `pin triage accept` writes.
+const triageAcceptedNote = "Triage: accepted"
 
-// triageBypassed is the doctor check: an open, shared ticket made since
-// triage began that no maintainer has touched.
-func triageBypassed(root string, c collabSettings, t *task.Task) bool {
-	if !c.Triage || c.TriageSince == nil || t.CreatedAt.Before(*c.TriageSince) {
+// acceptedByLog reads a ticket's log, in order, for the one thing triage is
+// about: did a maintainer put this ticket into the backlog?
+//
+// A ticket is accepted when a maintainer created it, moved it into an open
+// state, or said so with `pin triage accept`. Once accepted it stays so while
+// people work it: starting it, blocking and unblocking it, finishing and
+// reopening it are anyone's to do. It stops being accepted when it is
+// proposed again or declined (NOTDO), and then only a maintainer brings it
+// back.
+//
+// What does not count: a maintainer's priority, assignment or note on a
+// ticket still waiting. Looking at a proposal is not accepting it.
+func acceptedByLog(c collabSettings, t *task.Task) bool {
+	catalog, err := loadStateCatalog()
+	if err != nil {
 		return false
 	}
-	if !openState(t.State) {
+	accepted := false
+	for _, e := range logEntriesOf(t) {
+		first, _, _ := strings.Cut(entryStamp.ReplaceAllString(e.text, ""), "\n")
+		actor, rest := logLineActor(first)
+		maintainer := actor != "" && maintainerMatch(c, actor)
+		switch {
+		case strings.EqualFold(rest, "Created task"):
+			accepted = maintainer
+		case rest == triageAcceptedNote:
+			if maintainer {
+				accepted = true
+			}
+		case stateChangeRe.MatchString(rest):
+			m := stateChangeRe.FindStringSubmatch(rest)
+			from, to := stateRole(catalog, task.State(m[1])), stateRole(catalog, task.State(m[2]))
+			switch {
+			case to == "PROPOSED" || to == "NOTDO":
+				accepted = false
+			case to == "TODO" || to == "BEGUN":
+				if maintainer {
+					accepted = true
+				} else if from == "PROPOSED" || from == "NOTDO" {
+					accepted = false
+				}
+			}
+		}
+	}
+	return accepted
+}
+
+// triageBaseline tells which tickets were already in the scope when triage
+// was switched on: those are not judged. By the clock that would be "created
+// before triage_since", but a ticket written on a branch last week and merged
+// today was created before and arrived after, and it is exactly the ticket
+// triage is for. So where the scope is in git, the baseline is the tickets in
+// the commit that turned triage on (HEAD, while that is not yet committed).
+// Outside git the clock is all there is.
+func triageBaseline(root string, c collabSettings) func(*task.Task) bool {
+	byClock := func(t *task.Task) bool {
+		return c.TriageSince != nil && t.CreatedAt.Before(*c.TriageSince)
+	}
+	top, err := gitTopLevel(root)
+	if err != nil {
+		return byClock
+	}
+	relCollab, err1 := filepath.Rel(top, collabPath(root))
+	relTasks, err2 := filepath.Rel(top, filepath.Join(root, "tasks"))
+	if err1 != nil || err2 != nil {
+		return byClock
+	}
+	commit, _ := git(top, "log", "-1", "--format=%H", "-Striage: true", "--", filepath.ToSlash(relCollab))
+	if commit == "" {
+		commit = "HEAD"
+	}
+	listing, err := git(top, "ls-tree", "-r", "-z", "--name-only", "--full-tree", commit, "--", filepath.ToSlash(relTasks))
+	if err != nil {
+		return byClock // no commit yet
+	}
+	// a ticket is known by what leads its file name, its number or its key,
+	// which a retitle does not change
+	lead := func(path string) string {
+		name, _, _ := strings.Cut(filepath.Base(path), "-")
+		return strings.ToLower(name)
+	}
+	there := map[string]bool{}
+	for _, p := range strings.Split(listing, "\x00") {
+		if strings.HasSuffix(p, ".md") {
+			there[lead(p)] = true
+		}
+	}
+	return func(t *task.Task) bool { return there[lead(t.Path)] }
+}
+
+// triageBypassed is the doctor check: an open ticket that travels, was not
+// in the scope when triage began, and that no maintainer has accepted.
+func triageBypassed(root string, c collabSettings, t *task.Task, baseline func(*task.Task) bool) bool {
+	if !c.Triage || !openState(t.State) {
 		return false
 	}
 	if c.Sharing && isPrivatePath(root, t.Path) {
 		return false
 	}
-	return !touchedByMaintainer(c, t)
+	if baseline != nil && baseline(t) {
+		return false
+	}
+	return !acceptedByLog(c, t)
 }
 
 // triageRow is one PROPOSED ticket in the queue.
@@ -141,13 +241,17 @@ func newTriageCmd() *cobra.Command {
 			"it is not in `pin ls --ready` and `pin next` never picks it, until a maintainer accepts it\n" +
 			"(`pin todo ID`) or declines it (`pin notdo ID`). `pin triage` lists what is waiting.\n\n" +
 			"  pin triage on [NAME...]   start triaging; NAME... are the maintainers (default: you)\n" +
+			"  pin triage accept ID...   accept: a PROPOSED ticket moves to TODO; an open one is marked accepted\n" +
 			"  pin triage add NAME...    add maintainers\n" +
 			"  pin triage rm NAME...     remove maintainers\n" +
 			"  pin triage off            stop; tickets already PROPOSED stay so until moved\n\n" +
 			"A maintainer is an actor name as on a log line: a bare name matches that person on any host,\n" +
 			"name@host matches exactly. Triage is advisory, like a claim: pin cannot know who is typing.\n" +
 			"Anyone can move a PROPOSED ticket on; the log records who did, and `pin doctor` lists an open\n" +
-			"ticket no maintainer has touched (triage_bypassed).\n\n" +
+			"ticket that no maintainer has accepted (triage_bypassed). Accepted means: a maintainer created\n" +
+			"it, moved it into TODO or BEGUN, or ran `pin triage accept`. A maintainer's priority, note or\n" +
+			"assignment on a waiting ticket does not accept it. Tickets already in the scope when triage was\n" +
+			"switched on are not judged. An agent (agent:NAME) is not the person NAME.\n\n" +
 			"Anyone can also propose by hand, in any scope: `pin propose \"title\"` or `pin propose ID`.",
 		Args: cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
@@ -279,10 +383,20 @@ func newTriageCmd() *cobra.Command {
 		sort.Strings(c.Maintainers)
 	}
 	cmd.AddCommand(change("on [NAME...]", "Start triaging; NAME... are the maintainers (default: you)", func(c *collabSettings, names []string) (string, error) {
+		if catalog, err := loadStateCatalog(); err == nil {
+			if role := stateRole(catalog, task.StateProposed); role != "PROPOSED" {
+				return "", fmt.Errorf("this scope's config uses the name PROPOSED for its %s state, so there is no state for a held ticket to wait in. Give PROPOSED a state of its own in .punchlist/config.yaml first", role)
+			}
+		}
 		if len(names) == 0 && len(c.Maintainers) == 0 {
 			me := actorName(currentActor())
 			if me == "" {
 				return "", fmt.Errorf("name a maintainer: your own name is empty (PIN_ACTOR=%q)", os.Getenv("PIN_ACTOR"))
+			}
+			if strings.HasPrefix(me, "agent:") {
+				// every agent session on every machine shares this name: as
+				// the maintainer it would exempt all of them
+				return "", fmt.Errorf("name the maintainers: you are running as %s, a name every agent shares, so it cannot be the default. For example: pin triage on alice", me)
 			}
 			names = []string{me}
 		}
@@ -293,6 +407,62 @@ func newTriageCmd() *cobra.Command {
 		}
 		return "Triage is on. Maintainers: " + strings.Join(c.Maintainers, ", ") + "\nA ticket made by anyone else is born PROPOSED and stays out of `pin ls --ready` and `pin next` until accepted.", nil
 	}))
+	cmd.AddCommand(&cobra.Command{
+		Use:   "accept ID...",
+		Short: "Accept tickets into the backlog: a PROPOSED one moves to TODO, an open one is marked accepted",
+		Args:  cobra.MinimumNArgs(1),
+		Run: func(cmd *cobra.Command, args []string) {
+			root, err := punchlistRoot()
+			if err != nil {
+				if printNotPunchlistError(err) {
+					return
+				}
+				failf("Error: %v\n", err)
+				return
+			}
+			ids, err := parseTaskIDs(args)
+			if err != nil {
+				failf("Invalid task IDs: %v\n", err)
+				return
+			}
+			err = withProjectWriteLock(root, func() error {
+				c, err := loadCollab(root)
+				if err != nil {
+					return err
+				}
+				if !maintainerMatch(c, currentActor()) {
+					fmt.Fprintf(os.Stderr, "Note: you (%s) are not one of this scope's maintainers (%s). The acceptance is logged under your name and does not count: `pin doctor` keeps listing the ticket.\n", currentActor(), strings.Join(c.Maintainers, ", "))
+				}
+				for _, id := range ids {
+					path, err := findTaskFile(id)
+					if err != nil {
+						return err
+					}
+					t, err := loadTask(path)
+					if err != nil {
+						return err
+					}
+					switch {
+					case t.State == task.StateProposed || stateRoleOf(t.State) == "PROPOSED":
+						old := t.State
+						changeState(t, task.StateTodo)
+						addLog(t, fmt.Sprintf("State changed from %s to %s", old, task.StateTodo))
+					case !openState(t.State):
+						return fmt.Errorf("task %d is %s: accept is for a proposed ticket or an open one. Move it with `pin todo %d`", id, t.State, id)
+					}
+					addLog(t, triageAcceptedNote)
+					if err := t.Write(path); err != nil {
+						return err
+					}
+					fmt.Printf("Task %d accepted (%s)\n", id, t.State)
+				}
+				return nil
+			})
+			if err != nil {
+				failf("Error: %v\n", err)
+			}
+		},
+	})
 	cmd.AddCommand(change("off", "Stop triaging; tickets already PROPOSED stay so until moved", func(c *collabSettings, names []string) (string, error) {
 		if len(names) > 0 {
 			return "", fmt.Errorf("`pin triage off` takes no names")
