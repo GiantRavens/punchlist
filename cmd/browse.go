@@ -534,9 +534,20 @@ func applyPriorityChange(m model, key string) (model, tea.Cmd) {
 }
 
 func mutateBrowseTask(current *task.Task, mutate func(*task.Task)) error {
+	// walk up to the scope: a task may sit in a subfolder (tasks/private),
+	// and assuming one level skipped the lock for those
 	root := filepath.Dir(filepath.Dir(current.Path))
+	for dir, i := filepath.Dir(current.Path), 0; i < 8; dir, i = filepath.Dir(dir), i+1 {
+		if info, err := os.Stat(filepath.Join(dir, config.PunchlistDir)); err == nil && info.IsDir() {
+			root = dir
+			break
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
 	write := func() error {
-		fresh, err := task.Parse(current.Path)
+		fresh, err := loadTask(current.Path)
 		if err != nil {
 			return err
 		}
@@ -590,7 +601,7 @@ func addNote(t *task.Task, message string) {
 }
 
 func addLog(t *task.Task, message string) {
-	logEntry := fmt.Sprintf("- %s: %s", time.Now().UTC().Format(time.RFC3339), message)
+	logEntry := formatLogEntry(time.Now(), message, currentActor())
 	preBody, logSection, afterLog, logFound := splitSection(t.Body, "## Log")
 	if !logFound {
 		logSection = "## Log"
@@ -825,7 +836,7 @@ func newBrowseCmd() *cobra.Command {
 					return err
 				}
 				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") {
-					t, err := task.Parse(path)
+					t, err := loadTask(path)
 					if err != nil {
 						return nil
 					}

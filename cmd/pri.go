@@ -54,7 +54,7 @@ func newPriCmd() *cobra.Command {
 			idArgs := args[:len(args)-1]
 			ids := make([]int, 0, len(idArgs))
 			for _, a := range idArgs {
-				id, err := strconv.Atoi(a)
+				id, err := resolveTaskRef(a)
 				if err != nil {
 					failf("Invalid task ID %q: %v\n", a, err)
 					return
@@ -72,7 +72,7 @@ func newPriCmd() *cobra.Command {
 					continue
 				}
 
-				t, err := task.Parse(taskPath)
+				t, err := loadTask(taskPath)
 				if err != nil {
 					failf("Error parsing task %d: %v\n", id, err)
 					continue

@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"punchlist/task"
-	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +17,7 @@ func newMetaCmd() *cobra.Command {
 		Long:  "With no key=value args, display current meta. With key=value pairs, set metadata values.",
 		Args:  cobra.MinimumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -33,7 +32,7 @@ func newMetaCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return

@@ -39,9 +39,6 @@ mcp/__pycache__/
 mcp/*.egg-info/
 *.pyc
 
-## Design docs (internal planning, not shipped)
-design/
-
 ## local build output
 pin
 
