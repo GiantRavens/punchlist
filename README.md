@@ -607,7 +607,7 @@ git merge origin/main    # the driver settles them
 git push                 # the pull request is mergeable again
 ```
 
-With the hooks installed, `git push` prints the same list as a warning whenever there is one, and goes ahead. The comparison is with `origin`'s default branch as of your last fetch.
+With the hooks installed, pushing a branch prints the same list as a warning whenever there is one, and goes ahead; the hook never stops a push. A ticket that one side removed, renamed or made private while the other edited it is listed and marked: the driver cannot settle that, `git merge` stops on it, and you choose which side stands. The comparison is with `origin`'s default branch as of your last fetch.
 
 Three things it holds to. A part of a ticket that neither side changed, or only one side changed, is carried over exactly; only a part both sides changed is merged by its structure. The result is the same whichever side does the merge. And a file under `tasks/` that is not a well-formed ticket (a README, frontmatter that is not valid YAML, CRLF line ends) is left to git's own merge. The driver and its routing live in the clone's own git settings (`.git/config`, `.git/info/attributes`); nothing tracked is written. One limit comes from git: it does not pass `-X ours` or `-X theirs` to a merge driver, so those options have no effect on tickets.
 
