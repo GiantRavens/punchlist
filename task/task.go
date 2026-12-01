@@ -1,7 +1,6 @@
 package task
 
 import (
-	"bufio"
 	"bytes"
 	"fmt"
 	"os"
@@ -109,27 +108,43 @@ const frontmatterSeparator = "---"
 
 // parse reads a task file into a Task struct
 func Parse(filePath string) (*Task, error) {
-	file, err := os.Open(filePath)
+	data, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open task file: %w", err)
 	}
-	defer file.Close()
+	return ParseBytes(data, filePath)
+}
 
-	scanner := bufio.NewScanner(file)
+// ParseBytes reads a task from its text. filePath is recorded as the task's
+// path and is not opened: a caller that holds a version of a ticket that is
+// not on disk (a git index stage, one side of a merge) parses it this way.
+func ParseBytes(data []byte, filePath string) (*Task, error) {
 	var yamlContent, bodyContent strings.Builder
 	inFrontmatter := false
 	frontmatterClosed := false
 
-	// check for initial separator
-	if scanner.Scan() && scanner.Text() == frontmatterSeparator {
-		inFrontmatter = true
-	} else {
-		// no frontmatter, treat entire file as body
-		bodyContent.WriteString(scanner.Text() + "\n")
+	text := string(data)
+	lines := strings.Split(text, "\n")
+	if strings.HasSuffix(text, "\n") {
+		lines = lines[:len(lines)-1] // the final newline ends a line; it does not start one
+	}
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], "\r")
 	}
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	rest := lines
+	if len(lines) > 0 {
+		// check for initial separator
+		if lines[0] == frontmatterSeparator {
+			inFrontmatter = true
+		} else {
+			// no frontmatter, treat entire file as body
+			bodyContent.WriteString(lines[0] + "\n")
+		}
+		rest = lines[1:]
+	}
+
+	for _, line := range rest {
 		if inFrontmatter && line == frontmatterSeparator {
 			inFrontmatter = false
 			frontmatterClosed = true
@@ -141,10 +156,6 @@ func Parse(filePath string) (*Task, error) {
 		} else if frontmatterClosed {
 			bodyContent.WriteString(line + "\n")
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read task file: %w", err)
 	}
 
 	var task Task
@@ -438,6 +449,19 @@ func normalizeFrontmatterTimestamps(frontmatter string) (string, bool) {
 
 // write serializes a Task back to disk
 func (t *Task) Write(filePath string) error {
+	data, err := t.Render()
+	if err != nil {
+		return err
+	}
+	tmpPath := filePath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+		return fmt.Errorf("failed to write temp file: %w", err)
+	}
+	return os.Rename(tmpPath, filePath)
+}
+
+// Render gives the task's file content: frontmatter, then the body.
+func (t *Task) Render() ([]byte, error) {
 	var buf bytes.Buffer
 
 	// write frontmatter
@@ -455,7 +479,7 @@ func (t *Task) Write(filePath string) error {
 		buf.WriteString("id: 0\n")
 	}
 	if err := encoder.Encode(onDisk); err != nil {
-		return fmt.Errorf("failed to encode frontmatter: %w", err)
+		return nil, fmt.Errorf("failed to encode frontmatter: %w", err)
 	}
 	buf.WriteString(frontmatterSeparator + "\n")
 
@@ -467,12 +491,7 @@ func (t *Task) Write(filePath string) error {
 			buf.WriteString("\n")
 		}
 	}
-
-	tmpPath := filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, buf.Bytes(), 0644); err != nil {
-		return fmt.Errorf("failed to write temp file: %w", err)
-	}
-	return os.Rename(tmpPath, filePath)
+	return buf.Bytes(), nil
 }
 
 // knownFrontmatterKey reports a field the Task struct owns. The lenient

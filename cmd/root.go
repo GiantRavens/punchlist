@@ -90,6 +90,8 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newRenumberCmd())
 	cmd.AddCommand(newVersionCmd())
+	cmd.AddCommand(newMergeFileCmd())
+	cmd.AddCommand(newResolveCmd())
 	cmd.AddCommand(newDeferCmd())
 	cmd.AddCommand(newNotDoCmd())
 	cmd.AddCommand(newDoneCmd())

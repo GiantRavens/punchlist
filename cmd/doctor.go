@@ -321,6 +321,14 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			}
 		}
 
+		// pin #60: what a structural merge left for a person
+		if hasConflictMarkers(t.Body) {
+			flag("merge_conflict_markers", "error", "the body holds git conflict markers: both sides of a merge rewrote the same lines of a section. Edit that section, or run `pin resolve` if the merge is still open", false)
+		}
+		if clash := unconfirmedDoneClash(t.Body); clash != "" {
+			flag("merge_state_clash", "warning", fmt.Sprintf("a merge settled two different states and one was DONE (%s); the state is now %s. Look, then acknowledge with `pin resolve --confirm ID`", clash, t.State), false)
+		}
+
 		if t.CreatedAt.IsZero() {
 			flag("zero_timestamp", "warning", "created_at missing or unparseable", false)
 		}

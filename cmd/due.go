@@ -59,7 +59,7 @@ func newDueCmd() *cobra.Command {
 			} else {
 				msg = fmt.Sprintf("due date changed to: %s", dueText)
 			}
-			logEntry := fmt.Sprintf("- %s: %s", now.Format(time.RFC3339), msg)
+			logEntry := formatLogEntry(now, msg, currentActor())
 
 			pre, logSection, afterLog, found := splitSection(t.Body, "## Log")
 			if found {
