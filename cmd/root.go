@@ -95,6 +95,7 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newTrailersCmd())
 	cmd.AddCommand(newAssignCmd())
 	cmd.AddCommand(newLogCmd())
+	cmd.AddCommand(newEventsCmd())
 	cmd.AddCommand(newCloseMergedCmd())
 	cmd.AddCommand(newDeferCmd())
 	cmd.AddCommand(newNotDoCmd())

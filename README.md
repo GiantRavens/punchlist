@@ -121,6 +121,25 @@ pin ls --ready --json | jq '.[0].id'    # next actionable task
 
 `pin ls --json` returns a task array without body. `pin show --json` includes the full body, metadata, and acceptance criteria.
 
+### What changed — pin events
+
+`pin events` lists what happened across every ticket in the scope, oldest first, one line per event. Nothing is recorded for it: each ticket already keeps a stamped `## Log`, and an event is one of those lines read back and given a kind.
+
+```bash
+pin events                         # the last 24 hours
+pin events --since 3d              # also 90m, 36h, 2w, today, yesterday, 2026-12-01, an RFC 3339 stamp
+pin events --rev ORIG_HEAD         # after a pull: what the pull brought, whenever it was written
+pin events --since today --others  # what everyone else did today
+pin events --mine --kind assigned,unblocked
+pin events --json | jq '.events[] | select(.kind == "state" and .to == "DONE")'
+```
+
+`--since` goes by the clock. `--rev` goes by what arrived: it compares the tickets with a git commit and lists every line they hold now that they did not hold then, so a colleague's change made last week and pulled today shows up. Private tickets are left out of `--rev`, since git never held them.
+
+Kinds: `created`, `state`, `priority`, `due`, `assigned`, `note`, `shared`, `closed` (by a `Closes-Pin` commit), `merge`, `log` (any other log line), and three that no log line records: `unblocked` (a ticket whose last open dependency was finished in the window), `edited` (the ticket changed and no line says how: a tag, a dependency, an edit by hand) and `removed` (with `--rev`: there at that commit, gone now). Filters: `--kind a,b`, `--by NAME`, `--others`, `--mine`, `--limit N`.
+
+`--json` prints `{since, rev, until, count, events}`; each event has `time`, `id`, `key`, `title`, `kind`, `actor`, `message`, `from` and `to` where the change has two values, and the ticket's current `state` and `assignee`.
+
 ---
 
 ## Task states
@@ -565,6 +584,8 @@ git commit -m "Stream the importer" -m "Closes-Pin: 12"   # with the hooks insta
 pin log 12             # the commits that cite the ticket, newest first; --all for every branch
 pin close-merged       # by hand: close what the last commits on the default branch finish
 ```
+
+After a pull, `pin events --rev ORIG_HEAD` lists what it brought: tickets created, finished, handed to you, or unblocked.
 
 With `pin hooks install`, a number in either trailer is rewritten to the ticket's key before the commit is recorded, and a number that names no ticket stops the commit. When a commit with `Closes-Pin` arrives on the default branch (a merge, a pull, a fast-forward, a commit made there), the ticket moves to DONE with the commit in its log. On any other branch nothing happens: a branch is a proposal. The ticket change is left in your working tree to commit. A ticket you reopen is not closed again by the same commit.
 
