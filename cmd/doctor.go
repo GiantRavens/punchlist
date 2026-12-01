@@ -302,6 +302,27 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	// created in between.
 	keysBegan := keysBeganAt(root)
 
+	// a shared file whose name is also under tasks/private, with the same
+	// identity: the leftover of a checkout, reported once and not as a
+	// duplicate
+	privateCopy := map[string]string{}
+	{
+		byName := map[string]checkedTask{}
+		for _, ct := range tasks {
+			if isPrivatePath(root, ct.path) {
+				byName[filepath.Base(ct.path)] = ct
+			}
+		}
+		for _, ct := range tasks {
+			if isPrivatePath(root, ct.path) {
+				continue
+			}
+			if p, ok := byName[filepath.Base(ct.path)]; ok && p.tsk.Key == ct.tsk.Key && (p.tsk.Key != "" || p.tsk.ID == ct.tsk.ID) {
+				privateCopy[ct.path] = p.rel
+			}
+		}
+	}
+
 	for _, ct := range tasks {
 		t := ct.tsk
 		flag := func(check, severity, detail string, fixable bool) {
@@ -317,7 +338,14 @@ func runDoctor(fix bool) (*doctorReport, error) {
 				flag("id_mismatch", "error", fmt.Sprintf("filename id %d != frontmatter id %d", fnID, t.ID), false)
 			}
 		}
-		if twin, isTwin := staleTwin[ct.path]; isTwin {
+		if private, both := privateCopy[ct.path]; both {
+			// one ticket in two places, not two tickets (pin #72)
+			flag("shared_and_private", "warning", fmt.Sprintf("this ticket is also at %s: it was made private (most likely on another branch) and this branch still carries the shared copy. pin uses the private copy and leaves this one alone. To make it private on this branch too: `git rm` this file and commit. To keep it shared here: fold anything you need from the private copy into this file, then delete the private copy", private), false)
+		}
+		_, leftover := privateCopy[ct.path]
+		if leftover {
+			// its number and key are the private copy's: not a duplicate
+		} else if twin, isTwin := staleTwin[ct.path]; isTwin {
 			// not a second task: the old-name copy of one already migrated
 			flag("stale_numbered_copy", "error", fmt.Sprintf("this is the pre-migration copy of %s (the migration was partly undone, most likely by git); decide which copy is current and remove the other", twin), false)
 		} else if prev, dup := idsSeen[t.ID]; dup {
@@ -338,7 +366,9 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			if len(key) < keyLength || !isKeyShaped(key) {
 				flag("invalid_key", "warning", fmt.Sprintf("key %q is not %d or more base32 characters starting with a letter", t.Key, keyLength), false)
 			}
-			if prev, dup := keysSeen[key]; dup {
+			if leftover {
+				// counted once, under the private copy
+			} else if prev, dup := keysSeen[key]; dup {
 				flag("duplicate_key", "error", fmt.Sprintf("key %s also used by %s; the task that arrived later must take a new key", key, prev), false)
 			} else {
 				keysSeen[key] = ct.rel

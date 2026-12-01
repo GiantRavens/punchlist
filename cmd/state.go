@@ -103,6 +103,11 @@ func findTaskFile(id int) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
+		if root, err := punchlistRoot(); err == nil {
+			if private, ok := privateTwin(root, matches); ok {
+				return private, nil
+			}
+		}
 		// nothing enforces id uniqueness across subfolders; refuse to guess
 		return "", fmt.Errorf("task ID %d is ambiguous (%d files): %s; repair with `pin renumber --collisions`", id, len(matches), strings.Join(matches, ", "))
 	}

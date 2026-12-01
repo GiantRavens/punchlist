@@ -45,6 +45,52 @@ func isPrivatePath(root, path string) bool {
 	return strings.EqualFold(first, privateDirName)
 }
 
+// privateTwin settles one ticket found in two places: a copy in tasks/ and a
+// copy of the same file name in tasks/private/ (pin #72). That is what a
+// checkout leaves when the ticket was made private on another branch: git
+// puts the tracked copy back beside the ignored one. The private copy is the
+// one to use: it is the person's later decision on this machine, and nothing
+// written to it travels. ok is false for anything else, which stays an error.
+func privateTwin(root string, paths []string) (private string, ok bool) {
+	if len(paths) != 2 || filepath.Base(paths[0]) != filepath.Base(paths[1]) {
+		return "", false
+	}
+	a, b := isPrivatePath(root, paths[0]), isPrivatePath(root, paths[1])
+	switch {
+	case a && !b:
+		private = paths[0]
+	case b && !a:
+		private = paths[1]
+	default:
+		return "", false
+	}
+	noteTwin(filepath.Base(private))
+	return private, true
+}
+
+// shadowedByPrivate reports a file directly in tasksPath whose name is also
+// under tasksPath/private: the leftover shared copy of a ticket made private
+// (see privateTwin). Lists leave it out, so the ticket shows once; `pin
+// doctor` is where it is reported.
+func shadowedByPrivate(tasksPath, path string) bool {
+	if filepath.Dir(path) != filepath.Clean(tasksPath) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(tasksPath, privateDirName, filepath.Base(path)))
+	return err == nil
+}
+
+var twinNoted = map[string]bool{}
+
+// noteTwin says once per run, on stderr, that a ticket is in two places.
+func noteTwin(name string) {
+	if twinNoted[name] {
+		return
+	}
+	twinNoted[name] = true
+	fmt.Fprintf(os.Stderr, "Note: %s is in both tasks/ and tasks/private/ in this checkout; pin is using the private copy. `pin doctor` says how to settle it.\n", name)
+}
+
 // visibilityOf names where a task file lives.
 func visibilityOf(root, path string) string {
 	if isPrivatePath(root, path) {
