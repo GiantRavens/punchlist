@@ -137,7 +137,7 @@ func newAcceptanceSetCmd() *cobra.Command {
 			}
 			t.Body = newBody
 			t.UpdatedAt = time.Now()
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
@@ -220,7 +220,7 @@ func newAcceptanceAddCmd() *cobra.Command {
 
 			t.Body = addAcceptanceItem(t.Body, text)
 			t.UpdatedAt = time.Now()
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
@@ -278,7 +278,7 @@ func newAcceptanceRmCmd() *cobra.Command {
 				return
 			}
 
-			fmt.Printf("Removed acceptance criterion %d from task %d: %s\n", index, id, removedText)
+			fmt.Printf("Removed acceptance criterion %d from task %d: %s\n", index, id, redactSecrets(removedText))
 		},
 	}
 }

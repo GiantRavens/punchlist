@@ -205,7 +205,7 @@ func updateTaskTagsSingle(id int, tags []string) error {
 	t.Tags = mergeTags(t.Tags, tags)
 	t.UpdatedAt = time.Now()
 
-	if err := t.Write(taskPath); err != nil {
+	if err := writeTaskChecked(t, taskPath); err != nil {
 		return err
 	}
 
@@ -226,7 +226,7 @@ func setTaskTagsSingle(id int, tags []string) error {
 	}
 	t.Tags = dedupeTags(tags)
 	t.UpdatedAt = time.Now()
-	if err := t.Write(taskPath); err != nil {
+	if err := writeTaskChecked(t, taskPath); err != nil {
 		return err
 	}
 	fmt.Printf("Set tags for task %d\n", id)
@@ -246,7 +246,7 @@ func removeTaskTagsSingle(id int, tags []string) error {
 	}
 	t.Tags = removeTags(t.Tags, tags)
 	t.UpdatedAt = time.Now()
-	if err := t.Write(taskPath); err != nil {
+	if err := writeTaskChecked(t, taskPath); err != nil {
 		return err
 	}
 	fmt.Printf("Removed tags from task %d\n", id)

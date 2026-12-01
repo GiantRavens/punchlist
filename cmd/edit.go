@@ -49,6 +49,7 @@ func newEditCmd() *cobra.Command {
 			}
 			editorArgs = append(editorArgs, taskPath)
 
+			before, _ := os.ReadFile(taskPath)
 			cmdExec := exec.Command(editorCommand, editorArgs...)
 			cmdExec.Stdin = os.Stdin
 			cmdExec.Stdout = os.Stdout
@@ -57,6 +58,7 @@ func newEditCmd() *cobra.Command {
 				failf("Error launching editor: %v\n", err)
 				return
 			}
+			warnSecretsInFile(taskPath, before)
 		},
 	}
 }

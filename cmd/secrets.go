@@ -231,13 +231,13 @@ func scanPEM(lines []string, i, start int) ([]secretHit, int) {
 			for j := i + 1; j < len(lines) && j-i <= pemMaxLines; j++ {
 				text := keyMaterial(lines[j])
 				switch {
-				case holdsKeyMaterial(text):
+				case soleKeyMaterial(text):
 					sawBody = true
 					last = j
 					continue
 				case !sawBody && (text == "" || pemArmor.MatchString(text)):
 					continue // armor headers and the blank line after them
-				case sawBody && text == "" && j+1 < len(lines) && holdsKeyMaterial(keyMaterial(lines[j+1])):
+				case sawBody && text == "" && j+1 < len(lines) && soleKeyMaterial(keyMaterial(lines[j+1])):
 					continue // a key pasted double-spaced
 				}
 				break
@@ -293,6 +293,21 @@ func holdsKeyMaterial(text string) bool {
 		}
 	}
 	return false
+}
+
+// soleKeyMaterial is a line that is key material and nothing else, whatever
+// dresses it: a list marker, quotes, a string concatenation. It is the test
+// for a block with no END line, where the only evidence is the lines
+// themselves. A sentence that happens to hold a long path ("see
+// code/punchlist/cmd/secrets.go") is prose: without this, a header quoted in
+// one note took the next note into its block, and the block's fingerprint
+// changed with every note written after it (pin #68 review).
+func soleKeyMaterial(text string) bool {
+	core := strings.Trim(text, " \t-*>|\"'`+,;()[]")
+	if core == "" || strings.ContainsAny(core, " \t") {
+		return false
+	}
+	return holdsKeyMaterial(core)
 }
 
 // scanLine runs the token rules over one line.
@@ -427,9 +442,17 @@ func describeHits(hits []secretHit) string {
 		if g.EndLine > g.Line {
 			verb = "look"
 		}
-		parts = append(parts, fmt.Sprintf("%s %s like a %s", g.where(), verb, g.Label))
+		parts = append(parts, fmt.Sprintf("%s %s like %s", g.where(), verb, withArticle(g.Label)))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// withArticle puts "a" or "an" before a label, by its first letter.
+func withArticle(label string) string {
+	if label != "" && strings.ContainsRune("AEIOUaeiou", rune(label[0])) {
+		return "an " + label
+	}
+	return "a " + label
 }
 
 // titleHit reports whether a hit sits on the ticket's title. The file name is
@@ -568,6 +591,13 @@ func stagedChangedPaths(top string) ([]string, error) {
 // `git cat-file --batch`, so a commit touching many tickets costs one process.
 // A path with no stage-0 entry (mid-merge, or gone) is left out.
 func stagedBlobs(top string, paths []string) (map[string]string, error) {
+	return gitBlobs(top, ":0:", paths)
+}
+
+// gitBlobs reads each path's content at one place git can name with a
+// prefix: ":0:" is the index, "<commit>:" a commit's tree. A path that is not
+// there is left out.
+func gitBlobs(top, prefix string, paths []string) (map[string]string, error) {
 	blobs := map[string]string{}
 	var ask []string
 	for _, p := range paths {
@@ -583,7 +613,7 @@ func stagedBlobs(top string, paths []string) (map[string]string, error) {
 	}
 	var stdin bytes.Buffer
 	for _, p := range ask {
-		stdin.WriteString(":0:" + p + "\n")
+		stdin.WriteString(prefix + p + "\n")
 	}
 	c := exec.Command("git", "cat-file", "--batch")
 	c.Dir = top

@@ -104,6 +104,9 @@ type Task struct {
 	// was read by the line-based fallback, which cannot see block lists or
 	// nested values. A rewrite of such a task drops them.
 	ParsedLeniently bool `yaml:"-" json:"-"`
+	// Warning is something the command that just built this task should say on
+	// stderr; never written to the file.
+	Warning string `yaml:"-" json:"-"`
 }
 
 // frontmatterSeparator defines yaml delimiters

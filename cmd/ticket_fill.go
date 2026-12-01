@@ -304,7 +304,10 @@ func checkSectionProse(heading, text string) error {
 // list items of its own into the task.
 func checkCriterion(text string) error {
 	if strings.ContainsAny(text, "\r\n") {
-		return fmt.Errorf("an acceptance criterion must be one line; got %q", text)
+		// quoted after masking: %q writes a line break as \n, which would
+		// glue a credential on the second line to an "n" and hide it from
+		// the masking failf does
+		return fmt.Errorf("an acceptance criterion must be one line; got %q", redactSecrets(text))
 	}
 	return nil
 }

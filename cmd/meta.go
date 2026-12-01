@@ -65,7 +65,7 @@ func newMetaCmd() *cobra.Command {
 			}
 
 			t.UpdatedAt = time.Now()
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
