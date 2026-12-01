@@ -65,7 +65,7 @@ pin browse                            # interactive TUI browser
 
 The `pin` command grammar is natural and tolerant. State is optional; if omitted, the task defaults to TODO.
 
-One bare word is the exception: `pin statsu` is taken for a mistyped command and refused, with the nearest command and the way to make the task anyway (`pin todo statsu`). `pin help` prints help.
+One bare word is the exception: `pin lst` is taken for a mistyped command and refused, with the nearest command where there is one (`pin ls`) and the way to make the task anyway (`pin todo lst`). `pin help` prints help.
 
 ```bash
 pin "write outline"
@@ -232,7 +232,7 @@ pin tag set 12 "{launch,pr}"                      # replace a task's tags with e
 pin tag rm 12 "{blocked}"                         # remove the given tags (idempotent)
 pin due 12 "next tuesday"                         # set or change due date
 pin due 12 2026-01-15
-pin retitle 12 "Stream the importer"               # new title: frontmatter, heading and file name together
+pin retitle 12 "Stream the importer"               # new title: frontmatter, heading and file name (a shared ticket keeps its file name)
 pin edit 12                                       # open in $EDITOR
 ```
 
