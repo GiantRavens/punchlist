@@ -233,6 +233,16 @@ pin due 12 2026-01-15
 pin edit 12                                       # open in $EDITOR
 ```
 
+Several fields at once, all or nothing:
+
+```bash
+pin set 12 --state begun --pri 1 --add-tag launch --note "picked up after the outage"
+pin set 12 --due "next friday" --assign carol --rm-tag blocked
+pin set 12 --tags "" --unassign                   # clear the tags and the assignee
+```
+
+`pin set` checks every value before it writes anything, takes the write lock once and writes the ticket once. If one value is refused (an unknown state, a priority out of range, a note the credential scan stops), nothing changes and the error names the field. The log gets the same line per field that the single commands write. `--private-note` adds a note kept off the ticket. This is what the MCP's `punchlist_update` runs.
+
 ### Multiple task selection
 
 ```bash

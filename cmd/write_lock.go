@@ -63,7 +63,7 @@ func mutatesPunchlist(cmd *cobra.Command) bool {
 		"pin acceptance add", "pin acceptance rm", "pin acceptance set",
 		"pin section set", "pin section add", "pin problem", "pin approach",
 		"pin del", "pin compact", "pin renumber", "pin keys on", "pin keys off", "pin keys local",
-		"pin share", "pin private", "pin assign":
+		"pin share", "pin private", "pin assign", "pin set":
 		return true
 	default:
 		return false
