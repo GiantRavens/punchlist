@@ -286,7 +286,9 @@ type pinHook struct {
 // and runs neither: what arrives that way was committed elsewhere, and CI is
 // the check on it.) commit-msg rewrites a ticket number in a Pin: trailer to
 // its key (pin #62). post-commit, post-merge and post-rewrite close the
-// tickets that a commit landing on the default branch finishes.
+// tickets that a commit landing on the default branch finishes. pre-push
+// names the tickets that this branch and the default branch both changed,
+// which a forge will report as a conflict; it never stops a push.
 var pinHooks = []pinHook{
 	{"pre-commit", "doctor --staged", true},
 	{"pre-merge-commit", "doctor --staged", true},
@@ -295,6 +297,8 @@ var pinHooks = []pinHook{
 	{"post-merge", "close-merged --hook", false},
 	// a rebase (and `git pull --rebase`) runs neither of those two
 	{"post-rewrite", `close-merged --hook --rewrite "$1"`, false},
+	// a warning only: the tickets a forge will call conflicting (pin #71)
+	{"pre-push", "mergeable --hook", false},
 }
 
 // guardHooks names every hook pin installs.
@@ -380,7 +384,8 @@ func installHook(pinPath string) error {
 	}
 	fmt.Println("They refuse a commit or merge that holds a private ticket, or a ticket with a credential in it;")
 	fmt.Println("rewrite a ticket number in a Pin: or Closes-Pin: trailer to its key; and close a ticket when a")
-	fmt.Println("commit with Closes-Pin lands on the default branch. They guard against accidents: --no-verify skips them.")
+	fmt.Println("commit with Closes-Pin lands on the default branch. A push warns when this branch and the default")
+	fmt.Println("branch both changed a ticket (`pin mergeable`). They guard against accidents: --no-verify skips them.")
 	return installMergeDriver(pinPath)
 }
 

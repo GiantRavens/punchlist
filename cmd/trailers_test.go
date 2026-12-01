@@ -195,7 +195,7 @@ func TestAllHooksInstallAndUninstall(t *testing.T) {
 	cs := newCloneSet(t, "alice")
 	cs.pin("alice", "hooks", "install", "--pin", pinBin)
 	hooks := filepath.Join(cs.dir("alice"), ".git", "hooks")
-	for _, name := range []string{"pre-commit", "pre-merge-commit", "commit-msg", "post-commit", "post-merge", "post-rewrite"} {
+	for _, name := range []string{"pre-commit", "pre-merge-commit", "commit-msg", "post-commit", "post-merge", "post-rewrite", "pre-push"} {
 		raw, err := os.ReadFile(filepath.Join(hooks, name))
 		if err != nil || !strings.Contains(string(raw), hookMarker) {
 			t.Errorf("%s should be installed: %v", name, err)
