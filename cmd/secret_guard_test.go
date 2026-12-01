@@ -333,3 +333,11 @@ func TestErrorsAndRemovalsMaskCredentials(t *testing.T) {
 		t.Fatal("the removals did not take the text out")
 	}
 }
+
+// pinProcess builds a pin process in a clone, acting as actor.
+func pinProcess(bin string, cs *cloneSet, name, actor string, args ...string) *exec.Cmd {
+	c := exec.Command(bin, args...)
+	c.Dir = cs.dir(name)
+	c.Env = append(cs.gitEnv(), "PIN_ACTOR="+actor)
+	return c
+}

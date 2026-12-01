@@ -69,6 +69,11 @@ func scopeVisibility() func(path string) string {
 
 // marshalTaskList outputs a JSON array of tasks in compact format (no body)
 func marshalTaskList(tasks []*task.Task) error {
+	return writeJSON(listViews(tasks))
+}
+
+// listViews gives tasks their compact JSON form.
+func listViews(tasks []*task.Task) []taskListView {
 	vis := scopeVisibility()
 	noted := map[string]bool{}
 	if root, err := punchlistRoot(); err == nil && vis != nil {
@@ -101,7 +106,7 @@ func marshalTaskList(tasks []*task.Task) error {
 		}
 		views[i].HasPrivateNotes = t.Key != "" && noted[strings.ToLower(t.Key)]
 	}
-	return writeJSON(views)
+	return views
 }
 
 // marshalTaskShow outputs a single task with body and acceptance criteria

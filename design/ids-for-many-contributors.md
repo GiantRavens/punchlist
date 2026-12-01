@@ -324,7 +324,8 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
 11. pin #68: the credential scan at write time. Built: `cmd/secret_guard.go`.
 
 12. Awareness. Built: `pin events` (pin #23, `cmd/events.go`), by the clock with `--since` and by what
-    a pull brought with `--rev`.
+    a pull brought with `--rev`; `pin next` (pin #22, `cmd/next.go`), with `--begin` to pick and claim
+    in one locked step.
 
 Still to build:
 
