@@ -281,7 +281,9 @@ func trackedPrivatePaths(root string) []string {
 func stripControl(s string) string {
 	clean := true
 	for i := 0; i < len(s); i++ {
-		if c := s[i]; (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f {
+		// 0xC2 leads every C1 control (U+0080 to U+009F) in UTF-8: send such a
+		// string to the rune loop, which tells them from U+00A0 and up
+		if c := s[i]; (c < 0x20 && c != '\n' && c != '\t') || c == 0x7f || c == 0xc2 {
 			clean = false
 			break
 		}

@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // treeOf is every file of a clone outside .git, path -> content.
@@ -76,12 +77,13 @@ func legacyScope(cs *cloneSet, name string) {
 }
 
 type shownTask struct {
-	ID        int    `json:"id"`
-	Key       string `json:"key"`
-	LegacyID  int    `json:"legacy_id"`
-	Title     string `json:"title"`
-	State     string `json:"state"`
-	DependsOn []int  `json:"depends_on"`
+	ID        int       `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	Key       string    `json:"key"`
+	LegacyID  int       `json:"legacy_id"`
+	Title     string    `json:"title"`
+	State     string    `json:"state"`
+	DependsOn []int     `json:"depends_on"`
 }
 
 func showJSON(cs *cloneSet, name, ref string) shownTask {
