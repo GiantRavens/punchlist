@@ -57,21 +57,21 @@ func newShowCmd() *cobra.Command {
 				}
 			}
 			if t.Assignee != "" {
-				fmt.Printf("Assignee: %s\n", t.Assignee)
+				fmt.Printf("Assignee: %s\n", stripControl(t.Assignee))
 			}
 			if vis := scopeVisibility(); vis != nil {
 				fmt.Printf("Visibility: %s\n", vis(t.Path))
 			}
-			fmt.Printf("Title: %s\n", t.Title)
-			fmt.Printf("State: %s\n", t.State)
+			fmt.Printf("Title: %s\n", stripControl(t.Title))
+			fmt.Printf("State: %s\n", stripControl(string(t.State)))
 			fmt.Printf("Priority: %d\n", t.Priority)
 			fmt.Printf("Due: %s\n", formatOptionalTime(t.Due))
-			fmt.Printf("Tags: %s\n", formatList(t.Tags))
+			fmt.Printf("Tags: %s\n", stripControl(formatList(t.Tags)))
 			fmt.Printf("Created: %s\n", t.CreatedAt.Format(time.RFC3339))
 			fmt.Printf("Updated: %s\n", t.UpdatedAt.Format(time.RFC3339))
 			fmt.Printf("Started: %s\n", formatOptionalTime(t.StartedAt))
 			fmt.Printf("Completed: %s\n", formatOptionalTime(t.CompletedAt))
-			fmt.Printf("External refs: %s\n", formatList(t.ExternalRefs))
+			fmt.Printf("External refs: %s\n", stripControl(formatList(t.ExternalRefs)))
 			if len(t.DepNumbers) > 0 {
 				depStrs := make([]string, len(t.DepNumbers))
 				for i, d := range t.DepNumbers {
@@ -88,7 +88,17 @@ func newShowCmd() *cobra.Command {
 			fmt.Printf("Path: %s\n", filepath.Clean(taskPath))
 
 			if t.Body != "" {
-				fmt.Printf("\n-------\n%s\n", t.Body)
+				fmt.Printf("\n-------\n%s\n", stripControl(t.Body))
+			}
+			if vis := scopeVisibility(); vis != nil {
+				if root, err := punchlistRoot(); err == nil {
+					if notes := readPrivateNotes(root, t.Key); len(notes) > 0 {
+						fmt.Printf("\n-------\nPrivate notes (kept on this machine, never shared)\n\n")
+						for _, n := range notes {
+							fmt.Printf("- %s\n", stripControl(n))
+						}
+					}
+				}
 			}
 		},
 	}

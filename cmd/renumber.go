@@ -210,6 +210,9 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 		}
 		if local {
 			key := strings.ToLower(t.Key)
+			if key != "" && !validKey(key) {
+				return nil, fmt.Errorf("%s holds a key (%q) that is not one pin writes, and the file would be named by it; repair the key first", v.path, t.Key)
+			}
 			if key == "" {
 				if key, err = mintKey(tasksPath); err != nil {
 					return nil, err

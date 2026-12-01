@@ -230,6 +230,10 @@ func newLsCmd() *cobra.Command {
 			// in a sharing scope, tickets under tasks/private are marked and
 			// can be filtered; elsewhere there is no such distinction
 			visibility := scopeVisibility()
+			privateNoted := map[string]bool{}
+			if root, rootErr := punchlistRoot(); rootErr == nil && visibility != nil {
+				privateNoted = privateNoteKeys(root)
+			}
 			if lsPrivate || lsShared {
 				if visibility == nil {
 					failf("--private and --shared need a sharing scope; run `pin share --init` first\n")
@@ -319,7 +323,10 @@ func newLsCmd() *cobra.Command {
 				if visibility != nil && visibility(t.Path) == visibilityPrivate {
 					lineParts = append(lineParts, "[private]")
 				}
-				fmt.Printf("%s\n", strings.Join(lineParts, " "))
+				if t.Key != "" && privateNoted[strings.ToLower(t.Key)] {
+					lineParts = append(lineParts, "[+private notes]")
+				}
+				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
 		},

@@ -454,6 +454,13 @@ func normalizeFrontmatterTimestamps(frontmatter string) (string, bool) {
 
 // write serializes a Task back to disk
 func (t *Task) Write(filePath string) error {
+	// A ticket file that is a symbolic link points at something pin did not
+	// put there. Writing would replace the link with a regular file holding
+	// the target's content: in a tracked folder, that publishes whatever the
+	// link pointed at.
+	if info, statErr := os.Lstat(filePath); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symbolic link; pin does not write through one. Replace it with the file itself, or remove it", filePath)
+	}
 	data, err := t.Render()
 	if err != nil {
 		return err

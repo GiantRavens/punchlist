@@ -557,7 +557,7 @@ func newLogCmd() *cobra.Command {
 				if c.Closes {
 					mark = "  (closes)"
 				}
-				fmt.Printf("%s  %s  %s%s\n", c.Hash, c.Date, c.Subject, mark)
+				fmt.Printf("%s  %s  %s%s\n", c.Hash, c.Date, stripControl(c.Subject), mark)
 			}
 		},
 	}

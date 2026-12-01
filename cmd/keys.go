@@ -121,7 +121,9 @@ func scanKeys(dir string) []keyedTask {
 		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
 			return nil
 		}
-		if key, id, created, ok := readIdentity(path); ok && key != "" {
+		// a key that is not one pin writes is no key: it must not reach the
+		// number index, a file name or a lookup (doctor reports invalid_key)
+		if key, id, created, ok := readIdentity(path); ok && validKey(key) {
 			out = append(out, keyedTask{Key: key, ID: id, Path: path, Created: created, Legacy: readLegacyID(path)})
 		}
 		return nil

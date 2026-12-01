@@ -16,10 +16,17 @@ var noteItemRe = regexp.MustCompile(`^- (.+)$`)
 
 // create the note command (add on the bare form; ls/rm as subcommands)
 func newNoteCmd() *cobra.Command {
+	var private bool
 	cmd := &cobra.Command{
 		Use:   "note [id] [message]",
 		Short: "Add a note to a task (or `note ls`/`note rm`)",
-		Args:  cobra.ExactArgs(2),
+		Long: "Adds a note to a ticket's ## Notes.\n\n" +
+			"`--private` keeps the note off the ticket: it is written to tasks/private/notes/, which git\n" +
+			"ignores, and is attached to the ticket by its key. Use it for the detail that must not travel\n" +
+			"with a shared ticket (an internal host, a bucket, a customer's name). `pin show` prints private\n" +
+			"notes in a section of their own; `pin note ls --private` and `pin note rm --private` manage them.\n" +
+			"A private note is still no place for a credential: name where it lives.",
+		Args: cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			id, err := resolveTaskRef(args[0])
 			if err != nil {
@@ -42,6 +49,20 @@ func newNoteCmd() *cobra.Command {
 				return
 			}
 
+			if private {
+				root, key, err := privateNotesFor(t, true)
+				if err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
+				if err := addPrivateNote(root, key, args[1]); err != nil {
+					failf("Error writing the private note: %v\n", err)
+					return
+				}
+				fmt.Printf("Added private note to task %d (kept on this machine, never shared)\n", id)
+				return
+			}
+
 			addNote(t, args[1])
 
 			if err := t.Write(taskPath); err != nil {
@@ -52,6 +73,7 @@ func newNoteCmd() *cobra.Command {
 			fmt.Printf("Added note to task %d\n", id)
 		},
 	}
+	cmd.Flags().BoolVar(&private, "private", false, "keep the note off the ticket, in tasks/private/notes/ (sharing scopes)")
 	cmd.AddCommand(newNoteLsCmd())
 	cmd.AddCommand(newNoteRmCmd())
 	return cmd
@@ -73,7 +95,8 @@ func parseNotes(body string) []string {
 }
 
 func newNoteLsCmd() *cobra.Command {
-	return &cobra.Command{
+	var private bool
+	cmd := &cobra.Command{
 		Use:     "ls [id]",
 		Aliases: []string{"list"},
 		Short:   "List a task's notes with indices",
@@ -98,6 +121,14 @@ func newNoteLsCmd() *cobra.Command {
 				return
 			}
 			notes := parseNotes(t.Body)
+			if private {
+				root, key, err := privateNotesFor(t, false)
+				if err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
+				notes = readPrivateNotes(root, key)
+			}
 			if len(notes) == 0 {
 				fmt.Println("No notes found.")
 				return
@@ -107,10 +138,13 @@ func newNoteLsCmd() *cobra.Command {
 			}
 		},
 	}
+	cmd.Flags().BoolVar(&private, "private", false, "list the ticket's private notes instead")
+	return cmd
 }
 
 func newNoteRmCmd() *cobra.Command {
-	return &cobra.Command{
+	var private bool
+	cmd := &cobra.Command{
 		Use:     "rm [id] [index]",
 		Aliases: []string{"remove"},
 		Short:   "Remove a note by index (see `pin note ls <id>`)",
@@ -139,6 +173,20 @@ func newNoteRmCmd() *cobra.Command {
 				failf("Error parsing task: %v\n", err)
 				return
 			}
+			if private {
+				root, key, err := privateNotesFor(t, false)
+				if err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
+				removed, err := removePrivateNote(root, key, index)
+				if err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
+				fmt.Printf("Removed private note %d from task %d: %s\n", index, id, removed)
+				return
+			}
 			newBody, removed, err := removeNoteItem(t.Body, index)
 			if err != nil {
 				failf("Error: %v\n", err)
@@ -153,6 +201,8 @@ func newNoteRmCmd() *cobra.Command {
 			fmt.Printf("Removed note %d from task %d: %s\n", index, id, removed)
 		},
 	}
+	cmd.Flags().BoolVar(&private, "private", false, "remove one of the ticket's private notes instead")
+	return cmd
 }
 
 // removeNoteItem drops the nth "- " item from ## Notes. It also drops any
