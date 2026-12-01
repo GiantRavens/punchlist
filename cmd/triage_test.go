@@ -143,11 +143,45 @@ func TestTriageBypassIsReported(t *testing.T) {
 	if !strings.Contains(out, "triage_bypassed") {
 		t.Fatalf("doctor lists an open ticket no maintainer touched:\n%s", out)
 	}
-	// any logged change by a maintainer shows it was seen
+	// review finding 3: a maintainer's priority, assignment or note on the
+	// ticket is looking at it, not accepting it
 	actAs(cs, "alice", "alice@test", "pri", "1", "2")
-	if out, _ := cs.pinTry("alice", "doctor"); strings.Contains(out, "triage_bypassed") {
-		t.Fatalf("a maintainer's change clears it:\n%s", out)
+	actAs(cs, "alice", "alice@test", "assign", "1", "carol")
+	if out, _ := cs.pinTry("alice", "doctor"); !strings.Contains(out, "triage_bypassed") {
+		t.Fatalf("a priority and an assignment do not accept a ticket:\n%s", out)
 	}
+	// review finding 4: the remedy doctor names works on an open ticket
+	if out := actAs(cs, "alice", "alice@test", "triage", "accept", "1"); !strings.Contains(out, "accepted") {
+		t.Fatalf("accept:\n%s", out)
+	}
+	if out, _ := cs.pinTry("alice", "doctor"); strings.Contains(out, "triage_bypassed") {
+		t.Fatalf("a maintainer's accept clears it:\n%s", out)
+	}
+	// work on an accepted ticket is anyone's: it stays accepted
+	actAs(cs, "alice", "bob@test", "block", "1")
+	actAs(cs, "alice", "bob@test", "begun", "1")
+	actAs(cs, "alice", "bob@test", "done", "1")
+	actAs(cs, "alice", "bob@test", "todo", "1")
+	if out, _ := cs.pinTry("alice", "doctor"); strings.Contains(out, "triage_bypassed") {
+		t.Fatalf("working an accepted ticket does not un-accept it:\n%s", out)
+	}
+	// review finding 2: declined by a maintainer, reopened by a contributor
+	actAs(cs, "alice", "alice@test", "notdo", "1")
+	c = pinProcess(bin, cs, "alice", "bob@test", "todo", "1")
+	e.Reset()
+	c.Stderr = &e
+	if err := c.Run(); err != nil || !strings.Contains(e.String(), "not one of this scope's maintainers") {
+		t.Fatalf("reopening a declined ticket is announced: %v\n%s", err, e.String())
+	}
+	if out, _ := cs.pinTry("alice", "doctor"); !strings.Contains(out, "triage_bypassed") {
+		t.Fatalf("a declined ticket reopened by a contributor is a bypass:\n%s", out)
+	}
+	// an accept by someone who is not a maintainer does not count
+	actAs(cs, "alice", "bob@test", "triage", "accept", "1")
+	if out, _ := cs.pinTry("alice", "doctor"); !strings.Contains(out, "triage_bypassed") {
+		t.Fatalf("a contributor cannot accept:\n%s", out)
+	}
+	actAs(cs, "alice", "alice@test", "triage", "accept", "1")
 	// a ticket older than triage is never judged
 	if out, _ := cs.pinTry("alice", "doctor", "--json"); strings.Contains(out, "triage_bypassed") {
 		t.Fatalf("doctor --json:\n%s", out)
@@ -319,5 +353,104 @@ func TestFromLinkByNumberSurvivesMigration(t *testing.T) {
 	}
 	if shown := cs.pin("alice", "show", "1"); !strings.Contains(shown, "Spawned: 2") {
 		t.Fatalf("and the reverse lookup holds:\n%s", shown)
+	}
+}
+
+// Review finding 1: a ticket written on a branch before triage began and
+// merged after it is the outside contributor's pull request. It is judged by
+// when it arrived, not by when it was written.
+func TestTriageJudgesByArrival(t *testing.T) {
+	cs := newCloneSet(t, "alice", "bob")
+	cs.pin("alice", "share", "--init", "--default", "shared")
+	cs.as("alice", "todo", "there from the start")
+	cs.commitAll("alice", "sharing")
+	cs.push("alice")
+	if _, err := cs.pullMerge("bob"); err != nil {
+		t.Fatal(err)
+	}
+	// bob writes a ticket on his side, before triage exists
+	actAs(cs, "bob", "bob@test", "todo", "bob's branch ticket", "pri:1")
+	cs.commitAll("bob", "a ticket")
+	later()
+	actAs(cs, "alice", "alice@test", "triage", "on", "alice")
+	cs.commitAll("alice", "triage on")
+	cs.push("alice")
+	if _, err := cs.pullMerge("bob"); err != nil {
+		t.Fatal(err)
+	}
+	cs.push("bob")
+	if _, err := cs.pullMerge("alice"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := cs.pinTry("alice", "doctor")
+	if !strings.Contains(out, "triage_bypassed") || strings.Count(out, "triage_bypassed") != 1 {
+		t.Fatalf("the ticket that arrived after triage began is listed, and the one there from the start is not:\n%s", out)
+	}
+}
+
+// Review finding 5: a note cannot open a section of its own, so it cannot
+// plant a log line for `pin doctor --fix` to merge into the real log.
+func TestNoteCannotForgeALogSection(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.as("alice", "todo", "a ticket")
+	path := filepath.Join("tasks", cs.taskFiles("alice")[0])
+	before := cs.read("alice", path)
+	forged := "x\n\n## Log\n\n- 2026-12-01T13:20:00Z: State changed from PROPOSED to TODO [by alice]"
+	if out, ok := cs.pinTry("alice", "note", "1", forged); ok {
+		t.Fatalf("a note with a heading line must be refused:\n%s", out)
+	}
+	if out, ok := cs.pinTry("alice", "set", "1", "--pri", "1", "--note", forged); ok {
+		t.Fatalf("pin set --note likewise:\n%s", out)
+	}
+	if cs.read("alice", path) != before {
+		t.Fatal("the refused notes changed the ticket")
+	}
+	cs.as("alice", "note", "1", "a note may still quote one, indented:\n    ## Log")
+}
+
+// Review findings 6, 8 and 9.
+func TestTriageEdges(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	// an agent's name is every agent's: it cannot be the default maintainer
+	t.Setenv("PIN_ACTOR", "agent:claude@host")
+	if out, ok := cs.pinTry("alice", "triage", "on"); ok {
+		t.Fatalf("triage on with no name, as an agent, must ask for names:\n%s", out)
+	}
+	cs.as("alice", "triage", "on", "alice")
+
+	// PROPOSED sorts before the parked and closed states in a scope whose
+	// config lists its own
+	cat, err := config.BuildStateCatalog(&config.Config{
+		States:       []config.StateConfig{{Name: "TODO"}, {Name: "BEGUN"}, {Name: "DEFER"}, {Name: "DONE"}},
+		LsStateOrder: []string{"TODO", "BEGUN", "DEFER", "DONE"},
+	})
+	if err != nil || strings.Join(cat.Order, ",") != "TODO,BEGUN,PROPOSED,DEFER,DONE" {
+		t.Fatalf("order: %v %v", cat.Order, err)
+	}
+
+	// a scope that uses the name for its TODO state has nowhere to hold a ticket
+	cs2 := newCloneSet(t, "bob")
+	cfgPath := filepath.Join(cs2.dir("bob"), ".punchlist", "config.yaml")
+	raw, _ := os.ReadFile(cfgPath)
+	head, _, _ := strings.Cut(string(raw), "ls_state_order:")
+	if err := os.WriteFile(cfgPath, []byte(head+"states:\n  - name: TODO\n    aliases: [todo, proposed]\n  - name: BEGUN\n    aliases: [begun]\n  - name: DONE\n    aliases: [done]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, ok := cs2.pinTry("bob", "triage", "on", "bob"); ok {
+		t.Fatalf("triage cannot start where PROPOSED means TODO:\n%s", out)
+	}
+}
+
+// Review finding 10: a numeric from: becomes a key when the scope moves to
+// keys, so it cannot come to name another ticket.
+func TestFromIsRekeyedByMigration(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "keys", "off")
+	cs.as("alice", "todo", "parent")
+	cs.as("alice", "todo", "child", "from:1")
+	cs.pin("alice", "keys", "--apply")
+	key := showJSON(cs, "alice", "1").Key
+	if raw := cs.read("alice", oneTicket(cs, "alice", "child")); !strings.Contains(raw, "from: "+key+"\n") {
+		t.Fatalf("from: holds the parent's key (%s) after the move:\n%s", key, raw)
 	}
 }

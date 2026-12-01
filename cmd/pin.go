@@ -248,7 +248,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	// not a maintainer, waits as PROPOSED
 	held := false
 	if visibility == visibilityShared && openState(state) && triageHolds(scopeRoot) {
-		state, held = task.StateProposed, true
+		state, held = proposedState(), true
 	}
 
 	// identity: a key when the scope mints them, and with local numbers the

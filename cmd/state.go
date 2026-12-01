@@ -513,9 +513,9 @@ func updateTaskStateSingle(id int, newState task.State) error {
 	}
 
 	oldState := t.State
-	if oldState == task.StateProposed && openState(newState) {
+	if was := stateRoleOf(oldState); (was == "PROPOSED" || was == "NOTDO") && openState(newState) {
 		if root, rootErr := punchlistRoot(); rootErr == nil && triageHolds(root) {
-			fmt.Fprintf(os.Stderr, "Note: task %d was PROPOSED and you are not one of this scope's maintainers. Accepting is advisory, like a claim: it is logged under your name, and `pin doctor` lists the ticket until a maintainer touches it.\n", id)
+			fmt.Fprintf(os.Stderr, "Note: task %d was "+was+" and you are not one of this scope's maintainers. Accepting is advisory, like a claim: it is logged under your name, and `pin doctor` lists the ticket until a maintainer accepts it.\n", id)
 		}
 	}
 	if oldState != newState {

@@ -28,7 +28,9 @@ import (
 // createFlagsHelp is shown by `pin todo --help` (state commands disable
 // cobra's flag parsing, so cobra cannot list these itself).
 const createFlagsHelp = `Creating a task:
-  pin todo "title" [pri:N] [tags:{a,b}] [by:DATE] [depends:1,2]
+  pin todo "title" [pri:N] [tags:{a,b}] [by:DATE] [depends:1,2] [from:ID]
+
+  from:ID records the ticket being worked when this one was found.
 
 Tickets (all optional; a plain title stays a one-line todo):
   --ticket               seed ## Problem, ## Approach and ## Acceptance

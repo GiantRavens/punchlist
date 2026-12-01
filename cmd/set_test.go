@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,5 +106,67 @@ func TestSetPrivateNote(t *testing.T) {
 	}
 	if raw := cs2.read("bob", filepath.Join("tasks", cs2.taskFiles("bob")[0])); strings.Contains(raw, "db7") {
 		t.Fatal("the private note is not in the ticket")
+	}
+}
+
+// Review of pin #65, a test per finding.
+func TestSetReviewFindings(t *testing.T) {
+	bin := buildPin(t)
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "share", "--init", "--default", "shared")
+	cs.as("alice", "todo", "the ticket")
+	path := filepath.Join("tasks", cs.taskFiles("alice")[0])
+
+	// 1: a value the flag parser used to reject is never echoed
+	for _, args := range [][]string{
+		{"set", "1", "--tags", fakeGitHub + "\""},
+		{"set", "1", "--add-tag", fakeGitHub + "\""},
+		{"set", "1", "--nonsense-flag", fakeGitHub},
+	} {
+		stdout, stderr, err := runSplit(cs, bin, "alice", args...)
+		if err == nil || strings.Contains(stdout+stderr, fakeGitHub) {
+			t.Fatalf("%v: refused without repeating the value (err %v):\n%s%s", args[:3], err, stdout, stderr)
+		}
+	}
+
+	// 2: --state begun on a ticket someone else has in progress claims it,
+	// in the file and not only in the notice
+	actAs(cs, "alice", "bob@test", "begun", "1")
+	out := actAs(cs, "alice", "alice@test", "set", "1", "--state", "begun")
+	if !strings.Contains(out, "assigned to alice@test") || !strings.Contains(cs.read("alice", path), "assignee: alice@test") {
+		t.Fatalf("the claim is written:\n%s\n%s", out, cs.read("alice", path))
+	}
+
+	// 4: a state already there under another of its names is no change
+	cs.as("alice", "followup", "1")
+	before := cs.read("alice", path)
+	if out := cs.as("alice", "set", "1", "--state", "followup"); !strings.Contains(out, "unchanged") || cs.read("alice", path) != before {
+		t.Fatalf("FOLLOWUP and CONFIRM are one state:\n%s", out)
+	}
+
+	// 5: --assign checks what pin assign checks
+	for _, who := range []string{"1", "@x"} {
+		if out, ok := cs.pinTry("alice", "set", "1", "--assign", who); ok {
+			t.Fatalf("--assign %s must be refused:\n%s", who, out)
+		}
+	}
+	// 6: pin pri has the range create and set have
+	if out, ok := cs.pinTry("alice", "pri", "1", "99"); ok {
+		t.Fatalf("pin pri 99 must be refused:\n%s", out)
+	}
+
+	// 3: a private note that cannot be written stops the ticket change too
+	cs.as("alice", "set", "1", "--private-note", "first")
+	notes := filepath.Join(cs.dir("alice"), "tasks", "private", "notes")
+	if err := os.Chmod(notes, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(notes, 0755)
+	before = cs.read("alice", path)
+	if out, ok := cs.pinTry("alice", "set", "1", "--state", "done", "--pri", "3", "--private-note", "second"); ok {
+		t.Fatalf("the unwritable note fails the command:\n%s", out)
+	}
+	if cs.read("alice", path) != before {
+		t.Fatal("the ticket changed although the private note could not be written")
 	}
 }

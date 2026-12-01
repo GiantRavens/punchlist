@@ -594,8 +594,9 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun, allowFlagged b
 				}
 				if openState(t.State) {
 					old := t.State
-					changeState(t, task.StateProposed)
-					addLog(t, fmt.Sprintf("State changed from %s to %s", old, task.StateProposed))
+					held := proposedState()
+					changeState(t, held)
+					addLog(t, fmt.Sprintf("State changed from %s to %s", old, held))
 					proposed = true
 				}
 			}
