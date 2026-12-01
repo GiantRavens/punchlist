@@ -123,6 +123,8 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newShareCmd())
 	cmd.AddCommand(newPrivateCmd())
 	cmd.AddCommand(newHooksCmd())
+	cmd.AddCommand(newTriageCmd())
+	cmd.AddCommand(newProposeCmd())
 
 	// keep completion available but hidden from help
 	cmd.CompletionOptions.HiddenDefaultCmd = true

@@ -22,6 +22,9 @@ const (
 	StateDone    State = "DONE"
 	StateBlock   State = "BLOCK"
 	StateConfirm State = "CONFIRM"
+	// StateProposed is a ticket nobody has accepted yet (pin #63): opened by
+	// someone who does not triage the scope, waiting for someone who does.
+	StateProposed State = "PROPOSED"
 )
 
 // parse a state token into a canonical state
@@ -41,6 +44,8 @@ func ParseState(input string) (State, bool) {
 		return StateBlock, true
 	case string(StateConfirm):
 		return StateConfirm, true
+	case string(StateProposed), "PROPOSE":
+		return StateProposed, true
 	case "FOLLOWUP", "FOLLOW-UP", "REVIEW":
 		return StateConfirm, true
 	case "WAITING":
@@ -69,7 +74,11 @@ type Task struct {
 	Priority int    `yaml:"priority,omitempty" json:"priority,omitempty"`
 	// Assignee is who has claimed the task (pin #61): an actor, as on a log
 	// line. It is advisory: it says who is on it, it does not lock anything.
-	Assignee     string     `yaml:"assignee,omitempty" json:"assignee,omitempty"`
+	Assignee string `yaml:"assignee,omitempty" json:"assignee,omitempty"`
+	// From is the ticket being worked when this one was found (pin #63): its
+	// key, or its shared number where the scope has no keys. Set at creation
+	// and never changed.
+	From         string     `yaml:"from,omitempty" json:"from,omitempty"`
 	Due          *time.Time `yaml:"due,omitempty" json:"due,omitempty"`
 	Tags         []string   `yaml:"tags,omitempty" json:"tags,omitempty"`
 	CreatedAt    time.Time  `yaml:"created_at" json:"created_at"`
@@ -238,6 +247,8 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			task.Key = trimOuterQuotes(value)
 		case "assignee":
 			task.Assignee = value
+		case "from":
+			task.From = trimOuterQuotes(value)
 		case "legacy_id":
 			if n, err := strconv.Atoi(value); err == nil {
 				task.LegacyID = n
@@ -513,7 +524,7 @@ func (t *Task) Render() ([]byte, error) {
 // parser must not copy one into Extra, where it would be written twice.
 func knownFrontmatterKey(key string) bool {
 	switch key {
-	case "id", "key", "legacy_id", "assignee", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
+	case "id", "key", "legacy_id", "assignee", "from", "title", "state", "priority", "due", "tags", "created_at", "updated_at",
 		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}

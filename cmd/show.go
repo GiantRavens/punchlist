@@ -79,6 +79,19 @@ func newShowCmd() *cobra.Command {
 				}
 				fmt.Printf("Depends on: %s\n", strings.Join(depStrs, ", "))
 			}
+			if root, rootErr := punchlistRoot(); rootErr == nil {
+				tickets := scopeTickets(root)
+				if t.From != "" {
+					fmt.Printf("From: %s\n", stripControl(describeFrom(tickets, t.From)))
+				}
+				if spawned := spawnedBy(tickets, t); len(spawned) > 0 {
+					refs := make([]string, len(spawned))
+					for i, s := range spawned {
+						refs[i] = strconv.Itoa(s.ID)
+					}
+					fmt.Printf("Spawned: %s\n", strings.Join(refs, ", "))
+				}
+			}
 			if len(t.Meta) > 0 {
 				fmt.Printf("Meta:\n")
 				for k, v := range t.Meta {

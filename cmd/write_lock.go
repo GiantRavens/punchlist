@@ -57,7 +57,7 @@ func releaseCommandWriteLock(_ *cobra.Command, _ []string) {
 
 func mutatesPunchlist(cmd *cobra.Command) bool {
 	switch cmd.CommandPath() {
-	case "pin todo", "pin start", "pin done", "pin notdo", "pin block", "pin confirm",
+	case "pin todo", "pin start", "pin done", "pin notdo", "pin block", "pin confirm", "pin propose",
 		"pin due", "pin note", "pin note rm", "pin pri",
 		"pin tag", "pin tag set", "pin tag rm", "pin meta", "pin check",
 		"pin acceptance add", "pin acceptance rm", "pin acceptance set",

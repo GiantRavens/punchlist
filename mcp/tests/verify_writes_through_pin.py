@@ -140,6 +140,34 @@ else:
     print("SKIP G credentials: needs E")
     skipped.append("G")
 
+# H: triage and from (pin #63). Its own scope, so the settings above are not
+# disturbed. PIN_ACTOR decides who the server's pin calls are made as.
+if S._pin_version() >= (1, 4, 0):
+    dom2 = root / "triaged"; dom2.mkdir()
+    def pin2(*a, actor="maint@test"):
+        return subprocess.run(["pin", *a], cwd=dom2, capture_output=True, text=True, env={**os.environ, "PIN_ACTOR": actor})
+    pin2("init"); pin2("todo", "the parent"); pin2("triage", "on", "maint")
+    ws._discover()
+    d2 = next((n for n in ws.domains if n.endswith("triaged")), None)
+    check("H second domain discovered", d2 is not None, str(list(ws.domains)))
+    if d2:
+        old_actor = os.environ.get("PIN_ACTOR")
+        os.environ["PIN_ACTOR"] = "outsider@test"
+        r = call("punchlist_create", domain=d2, title="found while working", **{"from": 1})
+        check("H a contributor's create is held as PROPOSED and says so", r.get("created") and r.get("state") == "PROPOSED" and r.get("warnings"), str(r)[:200])
+        g = call("punchlist_get", domain=d2, id=r.get("id"))
+        check("H the ticket carries from and the state", g.get("state") == "PROPOSED" and str(g.get("from", "")) != "", str({k: g.get(k) for k in ("state", "from")}))
+        os.environ["PIN_ACTOR"] = "maint@test"
+        u = call("punchlist_update", domain=d2, id=r.get("id"), state="TODO")
+        check("H a maintainer accepts through the MCP", "error" not in u and call("punchlist_get", domain=d2, id=r.get("id")).get("state") == "TODO", str(u)[:120])
+        u = call("punchlist_update", domain=d2, id=r.get("id"), state="PROPOSED")
+        check("H PROPOSED is a valid state for update", "error" not in u, str(u)[:120])
+        if old_actor is None: os.environ.pop("PIN_ACTOR", None)
+        else: os.environ["PIN_ACTOR"] = old_actor
+else:
+    print("SKIP H triage: needs pin 1.4.0 or later")
+    skipped.append("H")
+
 # F: an older pin must never write a scope that shares (pin #57). Runs when
 # the pin on PATH is older than 1.4.0: the sharing scope is laid down by hand,
 # as a newer pin on another host would have left it.

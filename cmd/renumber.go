@@ -8,6 +8,7 @@ import (
 	"punchlist/config"
 	"punchlist/task"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -396,7 +397,18 @@ func applyConvert(m renumberMove) error {
 			}
 			kept = append(kept, n)
 		}
+		fromHit := dep.From == strconv.Itoa(m.oldID)
+		if fromHit {
+			dep.From = m.key
+			addLog(dep, fmt.Sprintf("from: shared number %d repointed to key %s", m.oldID, m.key))
+		}
+		if !hit && !fromHit {
+			continue
+		}
 		if !hit {
+			if err := dep.Write(f); err != nil {
+				return fmt.Errorf("converted %s but could not repoint %s: %w", m.newPath, f, err)
+			}
 			continue
 		}
 		dep.DependsOn = kept

@@ -327,9 +327,11 @@ Built 2026-11-30, uncommitted, for release as 1.4.0:
     a pull brought with `--rev`; `pin next` (pin #22, `cmd/next.go`), with `--begin` to pick and claim
     in one locked step.
 
+13. pin #63: triage and provenance. Built: `cmd/triage.go`. PROPOSED is a built-in state; `pin triage`
+    names maintainers and lists the queue; `from:` on create, shown by `pin show` and `pin deps`.
+
 Still to build:
 
-13. pin #63: the PROPOSED triage state and the `from:` link.
 14. On evidence only (pin #64): the static board in CI, the worktree claim file and `gh` markers, then
     the Issues bridge.
 

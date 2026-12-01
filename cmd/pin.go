@@ -20,6 +20,7 @@ type createOptions struct {
 	tags     []string
 	state    string
 	depends  []int
+	from     string // as typed after from:
 }
 
 // ticketScaffold seeds the body of a --ticket task with the three
@@ -235,6 +236,21 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		}
 	}
 
+	// where it came from (pin #63): resolved before anything is written
+	from := ""
+	if strings.TrimSpace(opts.from) != "" {
+		if from, err = resolveFromRef(opts.from); err != nil {
+			return nil, err
+		}
+	}
+
+	// triage (pin #63): a ticket that would travel, made by someone who is
+	// not a maintainer, waits as PROPOSED
+	held := false
+	if visibility == visibilityShared && openState(state) && triageHolds(scopeRoot) {
+		state, held = task.StateProposed, true
+	}
+
 	// identity: a key when the scope mints them, and with local numbers the
 	// key also names the file and the number comes from this checkout's index
 	localNumbers := localNumbersOn(scopeRoot)
@@ -297,6 +313,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		DependsOn:     depNumbers,
 		DependsOnKeys: depKeys,
 		DepNumbers:    opts.depends,
+		From:          from,
 		Path:          filePath,
 	}
 	// a default h1 body; --ticket seeds the Problem/Approach/Acceptance scaffold,
@@ -318,6 +335,12 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		return nil, err
 	}
 	newTask.Warning = warning
+	if held {
+		if newTask.Warning != "" {
+			newTask.Warning += "\n"
+		}
+		newTask.Warning += "Note: created as PROPOSED: " + proposedNote
+	}
 
 	if err := newTask.Write(filePath); err != nil {
 		return nil, fmt.Errorf("error writing task file: %w", err)
@@ -447,6 +470,8 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 				return opts, depErr
 			}
 			opts.depends = deps
+		case "from":
+			opts.from = value
 		default:
 			return opts, fmt.Errorf("unknown modifier: %s", key)
 		}
@@ -544,6 +569,8 @@ func normalizeModifierKey(key string) (string, bool) {
 		return "state", true
 	case "depends", "deps", "depends_on":
 		return "depends", true
+	case "from":
+		return "from", true
 	default:
 		return "", false
 	}

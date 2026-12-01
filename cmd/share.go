@@ -583,10 +583,30 @@ func runMoveVisibility(root string, ids []int, toPrivate, dryRun, allowFlagged b
 			message = "Shared: moved out of private. " + allowanceLogMessage(flagged)
 			prep = func(t *task.Task) { recordAllowance(t, flagged) }
 		}
+		proposed := false
+		if !toPrivate && triageHolds(root) {
+			// triage (pin #63): sharing is how a private ticket enters the
+			// backlog everyone sees, so it waits like a new one would
+			inner := prep
+			prep = func(t *task.Task) {
+				if inner != nil {
+					inner(t)
+				}
+				if openState(t.State) {
+					old := t.State
+					changeState(t, task.StateProposed)
+					addLog(t, fmt.Sprintf("State changed from %s to %s", old, task.StateProposed))
+					proposed = true
+				}
+			}
+		}
 		if err := moveTaskFile(m.from, m.to, message, prep); err != nil {
 			return fmt.Errorf("task %d: %w", m.id, err)
 		}
 		fmt.Printf("Moved task %d: %s -> %s\n", m.id, rel, relTo)
+		if proposed {
+			fmt.Fprintf(os.Stderr, "Note: task %d is now PROPOSED: %s\n", m.id, proposedNote)
+		}
 	}
 	if dryRun {
 		fmt.Println("Dry run: nothing changed.")

@@ -375,6 +375,39 @@ func newDeferCmd() *cobra.Command {
 	}
 }
 
+// create the propose command: a ticket for someone else to accept (pin #63).
+func newProposeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "propose [id]",
+		Aliases:            []string{"PROPOSE", "proposed", "PROPOSED"},
+		Short:              "Propose a task (PROPOSED: not in the ready list until someone accepts it)",
+		Args:               cobra.MinimumNArgs(1),
+		DisableFlagParsing: true,
+		Run: func(cmd *cobra.Command, args []string) {
+			if handleHelpFlag(cmd, args) {
+				return
+			}
+			target, err := resolveConfiguredState(string(task.StateProposed))
+			if err != nil {
+				failf("%v\n", err)
+				return
+			}
+			ids, err := parseTaskIDs(args)
+			if err != nil {
+				if shouldCreateStateFromArgs(args) {
+					if err := createTaskFromArgs(append([]string{string(target)}, args...)); err != nil {
+						failf("Failed to create proposed task: %v\n", err)
+					}
+					return
+				}
+				failf("Invalid task IDs: %v\n", err)
+				return
+			}
+			updateTaskState(ids, target)
+		},
+	}
+}
+
 // resolveConfiguredState maps a canonical state token through the project's
 // state catalog, refusing tokens the catalog does not know.
 func resolveConfiguredState(token string) (task.State, error) {
@@ -480,13 +513,18 @@ func updateTaskStateSingle(id int, newState task.State) error {
 	}
 
 	oldState := t.State
+	if oldState == task.StateProposed && openState(newState) {
+		if root, rootErr := punchlistRoot(); rootErr == nil && triageHolds(root) {
+			fmt.Fprintf(os.Stderr, "Note: task %d was PROPOSED and you are not one of this scope's maintainers. Accepting is advisory, like a claim: it is logged under your name, and `pin doctor` lists the ticket until a maintainer touches it.\n", id)
+		}
+	}
 	if oldState != newState {
 		changeState(t, newState)
 		addLog(t, fmt.Sprintf("State changed from %s to %s", oldState, newState))
 	}
 	if newState == task.StateBegun {
 		if was := claimTask(t); was != "" {
-			fmt.Fprintf(os.Stderr, "Note: task %d was assigned to %s and is now assigned to %s. A claim is advisory: check with them.\n", id, was, t.Assignee)
+			fmt.Fprint(os.Stderr, stripControl(fmt.Sprintf("Note: task %d was assigned to %s and is now assigned to %s. A claim is advisory: check with them.\n", id, was, t.Assignee)))
 		}
 	}
 

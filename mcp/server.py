@@ -48,7 +48,7 @@ logger = logging.getLogger("punchlist-mcp")
 # ---------------------------------------------------------------------------
 
 # Match Go's DefaultLsStateOrder
-DEFAULT_STATES = ["TODO", "BEGUN", "FOLLOWUP", "DEFER", "NOTDO", "DONE"]
+DEFAULT_STATES = ["TODO", "BEGUN", "FOLLOWUP", "PROPOSED", "DEFER", "NOTDO", "DONE"]
 DEFAULT_ID_WIDTH = 3
 
 # ---------------------------------------------------------------------------
@@ -152,7 +152,7 @@ def _run_pin(domain: "PunchlistDomain", argv: list[str]) -> str:
     # pin warns on stderr and still exits 0 (a credential written to a private
     # ticket, a claim taken over). Keep those lines for the reply.
     for line in (proc.stderr or "").splitlines():
-        if line.startswith("Warning:"):
+        if line.startswith(("Warning:", "Note:")):
             _WARNINGS.append(line)
     return proc.stdout
 
@@ -262,7 +262,13 @@ class PunchlistDomain:
         """Resolve a state token (name or alias) to canonical name."""
         aliases = self.state_aliases
         key = token.upper().strip()
-        return aliases.get(key)
+        if key in aliases:
+            return aliases[key]
+        # PROPOSED is built into pin 1.4.0 (pin #63): every scope has it, also
+        # one whose config lists its states and was written before it existed.
+        if key in ("PROPOSED", "PROPOSE"):
+            return "PROPOSED"
+        return None
 
     def validate_state(self, token: str) -> str:
         """Validate and resolve state, raising ValueError if invalid."""
@@ -773,6 +779,14 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                                 "Omit to use the scope's default. Needs pin 1.4.0 or later."
                             ),
                         },
+                        "from": {
+                            "type": ["integer", "string"],
+                            "description": (
+                                "The ticket being worked when this one was found (its number "
+                                "or key). Stored as `from:`; `punchlist_get` on that ticket "
+                                "lists what it spawned. Needs pin 1.4.0 or later."
+                            ),
+                        },
                         "ticket": {
                             "type": "boolean",
                             "description": (
@@ -1132,6 +1146,13 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                 argv.append(f"--{visibility}")
             if args.get("priority") is not None:
                 argv.append(f"pri:{int(args['priority'])}")
+            if args.get("from") is not None and str(args["from"]).strip():
+                if _pin_version() < (1, 4, 0):
+                    raise RuntimeError(
+                        "from needs pin 1.4.0 or later; "
+                        f"{_pin_bin()} reports {'.'.join(map(str, _pin_version()))}"
+                    )
+                argv.append(f"from:{str(args['from']).strip()}")
             if args.get("tags"):
                 argv.append(f"tags:{_tag_brace(args['tags'])}")
 
@@ -1192,6 +1213,11 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                 result["visibility"] = vm.group(1)
             if _WARNINGS:
                 result["warnings"] = list(_WARNINGS)
+            # A scope that triages holds a ticket from anyone but a maintainer
+            # as PROPOSED (pin #63). The caller asked for another state, so
+            # say what it got: a proposed ticket is not in the ready list.
+            if any("created as PROPOSED" in w for w in _WARNINGS):
+                result["state"] = "PROPOSED"
             return result
 
         # -- punchlist_update --

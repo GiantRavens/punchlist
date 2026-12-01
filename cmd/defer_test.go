@@ -69,6 +69,7 @@ func TestStateVerbsDoNotShadowCatalogTokens(t *testing.T) {
 		"defer":   "DEFER",
 		"block":   "BLOCKED",
 		"confirm": "FOLLOWUP",
+		"propose": "PROPOSED",
 	}
 	catalog := config.DefaultStateCatalog()
 	root := NewRootCmd()
