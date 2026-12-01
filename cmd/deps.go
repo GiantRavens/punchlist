@@ -95,7 +95,7 @@ func findDependents(targetID int) []*task.Task {
 
 	var dependents []*task.Task
 	_ = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") || shadowedByPrivate(tasksPath, path) {
 			return nil
 		}
 		t, err := loadTask(path)
@@ -126,7 +126,7 @@ func formatIntList(ids []int) string {
 func buildTaskMap(tasksPath string) map[int]*task.Task {
 	m := make(map[int]*task.Task)
 	_ = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".md") || shadowedByPrivate(tasksPath, path) {
 			return nil
 		}
 		t, err := loadTask(path)
