@@ -798,8 +798,19 @@ What the GitHub run established (2026-12-01): a `Closes-Pin` line survives merge
 
 ### Releasing
 
-A release is a push. Bump `VERSION`, add a `## <version>` section to `CHANGELOG.md`,
-commit, and `git push`.
+A release is a push. Write the changes under a `## <version> (unreleased)` heading in
+`CHANGELOG.md` as you go; when it is time:
+
+```bash
+scripts/bump.sh --dry-run   # what would change
+scripts/bump.sh --commit    # the version the changelog marks (unreleased); or: patch, minor, major, X.Y.Z
+git push origin main        # this is the release
+```
+
+`scripts/bump.sh` checks that the version is higher than the current one, that its tag does not
+exist, and that the changelog section has notes; runs the tests, vet and `scripts/e2e_collab.py`;
+then writes `VERSION` and takes the `(unreleased)` mark off the heading. It never pushes or tags.
+By hand, the same thing is: bump `VERSION`, make the heading exactly `## <version>`, commit.
 
 Every update bumps the version, at least the patch number:
 
@@ -810,7 +821,7 @@ Every update bumps the version, at least the patch number:
 | a major overhaul, or anything that breaks how existing task files or commands work | major | 1.4.0 to 2.0.0 |
 
 Numbers are not padded: 1.3.10 follows 1.3.9. When a push to main changes `VERSION`, the `auto-release`
-workflow runs the tests, tags `v<version>`, publishes the GitHub release with that
+workflow runs the tests and the end-to-end check, tags `v<version>`, publishes the GitHub release with that
 changelog section as its notes, attaches binaries for Linux, macOS and Windows, and
 bumps the Homebrew tap. Users then get it with `brew update && brew upgrade punchlist`.
 

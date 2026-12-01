@@ -69,6 +69,7 @@ jobs:
         run: |
           go test ./...
           go vet ./...
+          python3 scripts/e2e_collab.py
       - name: tag and publish the release
         if: steps.version.outputs.release == 'true'
         env:
