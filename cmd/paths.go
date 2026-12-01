@@ -29,8 +29,20 @@ func trashDir() (string, error) {
 	return filepath.Join(root, ".trash"), nil
 }
 
+// isPathToken reports an argument that names another scope's folder. A
+// title can begin with "/" or "." too ("/people: add the arc view",
+// ".gitignore needs a rule"), and was taken for a path, so the create failed
+// with "punchlist directory not found" (pin #31). A title has spaces in it;
+// a path given to pin does not, unless it is a folder that exists.
 func isPathToken(token string) bool {
-	return strings.HasPrefix(token, ".") || strings.HasPrefix(token, "/")
+	if !strings.HasPrefix(token, ".") && !strings.HasPrefix(token, "/") {
+		return false
+	}
+	if !strings.ContainsAny(token, " \t\n") {
+		return true
+	}
+	info, err := os.Stat(token)
+	return err == nil && info.IsDir()
 }
 
 func extractTargetPath(args []string) (string, []string) {
