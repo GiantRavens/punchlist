@@ -25,6 +25,7 @@ import (
 // setPlan is what was asked for; a nil pointer or unset flag changes nothing.
 type setPlan struct {
 	state       *task.State
+	resolution  string // how the ticket ended; goes with a closing state
 	pri         *int
 	due         *time.Time
 	tags        *[]string // replace the whole set
@@ -47,6 +48,11 @@ func applySet(t *task.Task, p setPlan, root string, now time.Time) (changes, not
 		changeState(t, *p.state)
 		addLog(t, fmt.Sprintf("State changed from %s to %s", old, *p.state))
 		changes = append(changes, fmt.Sprintf("state %s -> %s", old, *p.state))
+	}
+	if p.resolution != "" && t.Resolution != p.resolution {
+		t.Resolution = p.resolution
+		addLog(t, "Resolved as "+p.resolution)
+		changes = append(changes, "resolved as "+p.resolution)
 	}
 	if p.state != nil && stateRoleOf(*p.state) == "BEGUN" && p.assign == nil {
 		before := t.Assignee
@@ -142,7 +148,7 @@ func tagList(values []string) ([]string, error) {
 }
 
 func newSetCmd() *cobra.Command {
-	var state, due, assign, note, privateNote string
+	var state, resolution, due, assign, note, privateNote string
 	var pri int
 	var tags, addTags, rmTags []string
 	var clearAssign bool
@@ -177,6 +183,33 @@ func newSetCmd() *cobra.Command {
 					return
 				}
 				p.state = &target
+			}
+			if changed("as") || (p.state != nil && stateRoleOf(*p.state) == "NOTDO") {
+				// the same rule as `pin done` and `pin notdo`: a reason goes with
+				// a close, fits its kind, and a not-done close needs one
+				role := ""
+				if p.state != nil {
+					role = stateRoleOf(*p.state)
+				}
+				switch {
+				case changed("as") && role != "DONE" && role != "NOTDO":
+					fail("--as", fmt.Errorf("a resolution says how a ticket ended, so it goes with --state done or --state notdo"))
+					return
+				case changed("as"):
+					r, err := task.ParseResolution(resolution)
+					if err != nil {
+						fail("--as", err)
+						return
+					}
+					if task.ResolutionIsDone(r) != (role == "DONE") {
+						fail("--as", fmt.Errorf("%q does not fit --state %s", r, *p.state))
+						return
+					}
+					p.resolution = r
+				case resolutionRequired():
+					fail("--state", fmt.Errorf("say why it is not being done with --as REASON, one of %s", strings.Join(task.ResolutionsFor(false), ", ")))
+					return
+				}
 			}
 			if changed("pri") {
 				if pri < 0 || pri > 10 {
@@ -344,6 +377,7 @@ func newSetCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&state, "state", "", "move to this state (a name or alias the scope knows)")
+	cmd.Flags().StringVar(&resolution, "as", "", "with --state done or notdo: how the ticket ended (already-satisfied, not-to-be-fixed, duplicate, aged-out ...)")
 	cmd.Flags().IntVar(&pri, "pri", 0, "set the priority, 1 to 10; 0 clears it")
 	cmd.Flags().StringVar(&due, "due", "", "set the due date (a date, or words as 'pin due' reads them: tomorrow, next friday)")
 	cmd.Flags().StringArrayVar(&tags, "tags", nil, "replace the tags with exactly these; \"\" clears them")

@@ -840,9 +840,15 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                             "type": "string",
                             "description": "New state",
                         },
+                        "resolution": {
+                            "type": "string",
+                            "description": "With state DONE or NOTDO: how the task ended. DONE: changed, already-satisfied. "
+                                           "NOTDO (required unless the scope turned it off): not-to-be-fixed, duplicate, "
+                                           "behaves-correctly, cannot-reproduce, insufficient-information, third-party, aged-out.",
+                        },
                         "priority": {
                             "type": "integer",
-                            "description": "New priority",
+                            "description": "New priority: 1 to 4 are P1 (show stopper) to P4 (nice to have)",
                         },
                         "tags": {
                             "type": "array",
@@ -1279,6 +1285,9 @@ def build_server(workspace: PunchlistWorkspace) -> Server:
                     new_state = domain.validate_state(args["state"])
                     argv += ["--state", new_state]
                     changes.append(f"State set to {new_state}")
+                if args.get("resolution"):
+                    argv += ["--as", str(args["resolution"])]
+                    changes.append(f"Resolved as {args['resolution']}")
                 if args.get("priority") is not None:
                     argv += ["--pri", str(int(args["priority"]))]
                     changes.append(f"Priority set to {args['priority']}")

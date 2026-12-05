@@ -71,8 +71,10 @@ A closed pin says how it ended. One word, set when the pin is closed:
 | Not done | `aged-out` | closed by a rule because nobody touched it |
 
 `pin done 12` records `changed`. `pin done 12 as:already-satisfied` and
-`pin notdo 12 as:aged-out` record the others. `pin notdo` with no reason is refused in a scope that sets
-`require_resolution: true`, because "not done, no reason" is the closure nobody can audit later.
+`pin notdo 12 as:aged-out` record the others. `pin notdo` with no reason is refused, because "not done, no reason" is the closure nobody can
+audit later. That is the default, as it was in Radar. A scope turns it off in its own
+`.punchlist/config.yaml` with `require_resolution: false`. `pin set --state notdo --as REASON`
+holds to the same rule.
 Reopening a pin clears its resolution. In a merge, the resolution travels with the state that stands.
 
 Why it is next: a rule that closes old pins is only safe if each closure says so.
@@ -133,6 +135,7 @@ built-in defaults with pins in FOLLOWUP is reported by `pin doctor`, with the co
 
 ## Open questions
 
-1. Should `pin notdo` with no reason be refused everywhere, or only where a scope opts in?
+1. Settled 2026-12-05: `pin notdo` needs a reason by default, and a scope's config can turn that off.
+   Still open: `pin browse` and a scope's custom closed states close without asking.
 2. Is VERIFY the right word, or FIXED (what the worker did) with `verify` as the action?
 3. Should P5 to P10 be retired in a later version, with `pin doctor` naming the pins that use them?

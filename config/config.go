@@ -27,7 +27,8 @@ type Config struct {
 	TitleMaxLen     int           `yaml:"title_max_len,omitempty"`
 	LsTitleMaxLen   int           `yaml:"ls_title_max_len,omitempty"`
 	Accepting       *bool         `yaml:"accepting,omitempty"`
-	// RequireResolution makes `pin notdo` say how the ticket ended.
+	// RequireResolution: `pin notdo` must say how the ticket ended. On unless
+	// a scope sets it false.
 	RequireResolution *bool `yaml:"require_resolution,omitempty"`
 	// Extra keeps fields a newer pin wrote, so saving the config (every
 	// create does) puts them back instead of dropping them.
