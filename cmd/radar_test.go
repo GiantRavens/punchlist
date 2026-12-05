@@ -198,3 +198,105 @@ func TestWorkIsCheckedBySomeoneOtherThanWhoDidIt(t *testing.T) {
 		t.Fatalf("unverified close: %s\n%s", state, body)
 	}
 }
+
+func TestAComponentRoutesATicketToItsOwner(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	t.Setenv("PIN_ACTOR", "skip@mjolnir")
+	executeCommand("init")
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Components = map[string]string{"forge": "skip", "forge/kernel": "agent:kernel"}
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	executeCommand("todo", "sweep exits zero", "comp:forge/kernel/hangar") // the longest owned path wins
+	executeCommand("todo", "bridge page is slow", "component:forge/bridge")
+	executeCommand("todo", "no area yet")
+	executeCommand("todo", "bad", "comp:has space/x") // refused
+
+	who := func(id int) string {
+		path, err := findTaskFile(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tk, err := loadTask(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tk.Component + " -> " + tk.Assignee
+	}
+	for id, want := range map[int]string{1: "forge/kernel/hangar -> agent:kernel", 2: "forge/bridge -> skip", 3: " -> "} {
+		if got := who(id); got != want {
+			t.Errorf("task %d: %q, want %q", id, got, want)
+		}
+	}
+	executeCommand("component", "3", "forge/kernel") // an unassigned ticket moved there goes to the owner
+	if got := who(3); got != "forge/kernel -> agent:kernel" {
+		t.Errorf("after pin component: %q", got)
+	}
+	out, _ := executeCommand("ls", "--component", "forge/kernel")
+	if !strings.Contains(out, "sweep exits zero") || !strings.Contains(out, "no area yet") || strings.Contains(out, "bridge") {
+		t.Errorf("ls --component forge/kernel:\n%s", out)
+	}
+	if out, _ = executeCommand("ls", "--component", "forge"); !strings.Contains(out, "bridge page is slow") {
+		t.Errorf("ls --component forge should hold everything below it:\n%s", out)
+	}
+	if out, _ = executeCommand("ls"); strings.Contains(out, "bad") {
+		t.Errorf("a ticket with a refused component was created:\n%s", out)
+	}
+}
+
+// The fields pin took from Radar survive two people changing one ticket, and
+// the merge gives the same bytes whichever side is "ours".
+func TestTheRadarFieldsSurviveAMerge(t *testing.T) {
+	logAt := func(line string) string {
+		return "- 2026-01-01T00:00:00Z: Created task\n" + line
+	}
+	// alice closes it as aged out; bob, on another branch, files it under a
+	// milestone and a component
+	a := edit(mergeBase,
+		"state: TODO", "state: NOTDO\nresolution: aged-out",
+		"- 2026-01-01T00:00:00Z: Created task", logAt("- 2026-01-02T00:00:00Z: State changed from TODO to NOTDO [by alice@host]\n- 2026-01-02T00:00:00Z: Resolved as aged-out [by alice@host]"),
+		"updated_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-02T00:00:00Z")
+	b := edit(mergeBase,
+		"priority: 2", "priority: 2\nmilestone: 1.5.0\ncomponent: forge/kernel",
+		"- 2026-01-01T00:00:00Z: Created task", logAt("- 2026-01-03T00:00:00Z: milestone set to 1.5.0 [by bob@host]"),
+		"updated_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-03T00:00:00Z")
+	ab, ba := mustMerge(t, mergeBase, a, b), mustMerge(t, mergeBase, b, a)
+	if string(ab.Text) != string(ba.Text) {
+		t.Fatalf("the merge depends on the side:\n%s\n---\n%s", ab.Text, ba.Text)
+	}
+	for _, want := range []string{"state: NOTDO", "resolution: aged-out", "milestone: 1.5.0", "component: forge/kernel"} {
+		if !strings.Contains(string(ab.Text), want) {
+			t.Errorf("the merge lost %q:\n%s", want, ab.Text)
+		}
+	}
+
+	// alice closes it as a duplicate; bob reopens it later: the reopen
+	// stands, and a reopened ticket carries no resolution
+	closed := edit(mergeBase,
+		"state: TODO", "state: NOTDO\nresolution: duplicate\nduplicate_of: kother",
+		"- 2026-01-01T00:00:00Z: Created task", logAt("- 2026-01-02T00:00:00Z: State changed from TODO to NOTDO [by alice@host]"),
+		"updated_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-02T00:00:00Z")
+	begun := edit(mergeBase,
+		"state: TODO", "state: BEGUN",
+		"- 2026-01-01T00:00:00Z: Created task", logAt("- 2026-01-03T00:00:00Z: State changed from TODO to BEGUN [by bob@host]"),
+		"updated_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-03T00:00:00Z")
+	// the same with the sides the other way round in pin's fixed order: a
+	// state that sorts after NOTDO
+	verify := edit(mergeBase,
+		"state: TODO", "state: VERIFY",
+		"- 2026-01-01T00:00:00Z: Created task", logAt("- 2026-01-03T00:00:00Z: State changed from TODO to VERIFY [by bob@host]"),
+		"updated_at: 2026-01-01T00:00:00Z", "updated_at: 2026-01-03T00:00:00Z")
+	if got := string(mustMerge(t, mergeBase, closed, verify).Text); !strings.Contains(got, "state: VERIFY") || strings.Contains(got, "resolution:") || strings.Contains(got, "duplicate_of:") {
+		t.Errorf("a duplicate link must not outlive its resolution:\n%s", got)
+	}
+	for _, got := range []string{string(mustMerge(t, mergeBase, closed, begun).Text), string(mustMerge(t, mergeBase, begun, closed).Text)} {
+		if !strings.Contains(got, "state: BEGUN") || strings.Contains(got, "resolution:") || strings.Contains(got, "duplicate_of:") {
+			t.Errorf("bob's later reopen should stand with no resolution:\n%s", got)
+		}
+	}
+}

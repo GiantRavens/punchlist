@@ -79,6 +79,8 @@ type Task struct {
 	DuplicateOf string `yaml:"duplicate_of,omitempty" json:"duplicate_of,omitempty"`
 	// Milestone is a target many tasks share: a version, a date, an event.
 	Milestone string `yaml:"milestone,omitempty" json:"milestone,omitempty"`
+	// Component says whose area the task is in, as a path: forge/kernel.
+	Component string `yaml:"component,omitempty" json:"component,omitempty"`
 	Priority  int    `yaml:"priority,omitempty" json:"priority,omitempty"`
 	// Assignee is who has claimed the task (pin #61): an actor, as on a log
 	// line. It is advisory: it says who is on it, it does not lock anything.
@@ -266,6 +268,8 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			task.DuplicateOf = trimOuterQuotes(value)
 		case "milestone":
 			task.Milestone = trimOuterQuotes(value)
+		case "component":
+			task.Component = trimOuterQuotes(value)
 		case "from":
 			task.From = trimOuterQuotes(value)
 		case "legacy_id":
@@ -543,7 +547,7 @@ func (t *Task) Render() ([]byte, error) {
 // parser must not copy one into Extra, where it would be written twice.
 func knownFrontmatterKey(key string) bool {
 	switch key {
-	case "id", "key", "legacy_id", "assignee", "originator", "from", "title", "state", "resolution", "duplicate_of", "milestone", "priority", "due", "tags", "created_at", "updated_at",
+	case "id", "key", "legacy_id", "assignee", "originator", "from", "title", "state", "resolution", "duplicate_of", "milestone", "component", "priority", "due", "tags", "created_at", "updated_at",
 		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}
