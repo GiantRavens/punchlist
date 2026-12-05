@@ -150,12 +150,15 @@ func newReopenCmd() *cobra.Command {
 		Short: "Send a ticket back to TODO from VERIFY or from closed, with the reason",
 		Long: "Send tickets back to TODO: a fix that did not hold, or a closure that was wrong.\n\n" +
 			"  pin reopen 12 \"still fails on an empty file\"\n\n" +
-			"The last argument, when it is not a ticket, is recorded as the reason. The assignee is\n" +
+			"The last argument, when it is not a ticket, is recorded as the reason; a bare number is\n" +
+			"always read as a ticket. The assignee is\n" +
 			"kept, so the ticket goes back to whoever did the work. How it ended is cleared.",
 		Args: cobra.MinimumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			reason := ""
-			if n := len(args); n > 1 {
+			// a bare number is always a ticket, so `pin reopen 12 34` reopens two
+			// whether or not 34 exists; a reason has words in it
+			if n := len(args); n > 1 && !isAllDigits(strings.TrimSpace(args[n-1])) {
 				if _, err := resolveTaskRef(args[n-1]); err != nil {
 					reason, args = strings.TrimSpace(args[n-1]), args[:n-1]
 				}

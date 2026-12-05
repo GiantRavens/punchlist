@@ -208,7 +208,7 @@ func newDoneCmd() *cobra.Command {
 			ids, err := parseTaskIDs(args)
 			if err != nil {
 				if shouldCreateStateFromArgs(args) {
-					if err := createTaskFromArgs(append([]string{string(task.StateDone)}, args...)); err != nil {
+					if err := createTaskFromArgs(withReason(append([]string{string(task.StateDone)}, args...), resolution)); err != nil {
 						failf("Failed to create done task: %v\n", err)
 					}
 					return
@@ -354,7 +354,7 @@ func newNotDoCmd() *cobra.Command {
 			ids, err := parseTaskIDs(args)
 			if err != nil {
 				if shouldCreateStateFromArgs(args) {
-					if err := createTaskFromArgs(append([]string{string(task.StateNotDo)}, args...)); err != nil {
+					if err := createTaskFromArgs(withReason(append([]string{string(task.StateNotDo)}, args...), resolution)); err != nil {
 						failf("Failed to create notdo task: %v\n", err)
 					}
 					return
@@ -564,9 +564,12 @@ To have the state in this scope anyway, add it under "states:" in .punchlist/con
 func takeResolution(args []string, done bool) (rest []string, resolution string, err error) {
 	for _, a := range args {
 		lower := strings.ToLower(a)
-		if !strings.HasPrefix(lower, "as:") || resolution != "" {
+		if !strings.HasPrefix(lower, "as:") {
 			rest = append(rest, a)
 			continue
+		}
+		if resolution != "" {
+			return nil, "", fmt.Errorf("give one reason, not two (as:%s and %s)", resolution, a)
 		}
 		r, perr := task.ParseResolution(a[3:])
 		if perr != nil {
@@ -581,6 +584,14 @@ func takeResolution(args []string, done bool) (rest []string, resolution string,
 		resolution = r
 	}
 	return rest, resolution, nil
+}
+
+// withReason puts a reason taken off a close command back on a create.
+func withReason(args []string, resolution string) []string {
+	if resolution == "" {
+		return args
+	}
+	return append(args, "as:"+resolution)
 }
 
 // resolutionRequired reports whether a notdo must say how the ticket ended.
@@ -628,6 +639,9 @@ func setResolution(id int, resolution string) error {
 		return nil
 	}
 	t.Resolution = resolution
+	if resolution != "duplicate" {
+		t.DuplicateOf = "" // a ticket closed for another reason is no longer a copy of one
+	}
 	addLog(t, "Resolved as "+resolution)
 	if err := t.Write(taskPath); err != nil {
 		return err

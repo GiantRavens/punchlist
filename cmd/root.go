@@ -178,6 +178,15 @@ func Execute() {
 					fmt.Fprintf(os.Stderr, "Error resolving punchlist scope: %v\n", err)
 					os.Exit(1)
 				}
+				// closing through a scope's own spelling (`pin Notdo 3`) keeps the
+				// rule `pin notdo` keeps: a not-done close says why (review
+				// 2026-12-05). A reason cannot ride on this path, so it points
+				// at the command that takes one.
+				if role := stateRole(stateCatalog, newState); role == "NOTDO" && resolutionRequired() {
+					fmt.Fprintf(os.Stderr, "Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s\n",
+						strings.Join(args[1:], " "), strings.Join(task.ResolutionsFor(false), ", "))
+					os.Exit(1)
+				}
 				if err := withProjectWriteLock(rootDir, func() error {
 					updateTaskState(ids, newState)
 					return nil

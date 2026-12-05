@@ -697,10 +697,18 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 	if !stateFromFirst {
 		merged.State = second.State
 	}
-	// how a ticket ended belongs to the state it ended in: it travels with
-	// whichever side's state stands
-	// with the link a duplicate carries
-	if merged.State == second.State && (merged.State != first.State || merged.Resolution == "") {
+	// how a ticket ended belongs to the state it ended in, with the link a
+	// duplicate carries. Where the two sides hold different states it travels
+	// with the state that stands; where they hold the same one, a change on
+	// one side stands and a change on both goes to the later (review
+	// 2026-12-05: keeping the first side's lost a one-sided `pin dupe`
+	// whenever byte order put the other side first)
+	switch {
+	case first.State != second.State:
+		if merged.State == second.State {
+			merged.Resolution, merged.DuplicateOf = second.Resolution, second.DuplicateOf
+		}
+	case !pick("", base.Resolution, first.Resolution, second.Resolution, "Resolved as", "State changed from"):
 		merged.Resolution, merged.DuplicateOf = second.Resolution, second.DuplicateOf
 	}
 	if merged.Resolution != "duplicate" {
