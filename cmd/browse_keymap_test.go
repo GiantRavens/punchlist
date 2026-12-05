@@ -296,3 +296,47 @@ func firstMarkdown(t *testing.T, dir string) string {
 	t.Fatal("no markdown file found")
 	return ""
 }
+
+// Closing a ticket as not to be done from browse asks why, as `pin notdo` does.
+func TestBrowseAsksWhyBeforeANotDoClose(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "a ticket nobody needs")
+	path, err := findTaskFile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tsk, err := loadTask(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := loadStateCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := initialModel([]*task.Task{tsk}, catalog, "")
+	m = sendRune(m, 'x')
+	if m.mode != modeReason {
+		t.Fatalf("x should ask for a reason, mode is %v", m.mode)
+	}
+	if fresh, _ := loadTask(path); fresh.State != task.StateTodo {
+		t.Fatalf("the ticket closed before a reason was given: %s", fresh.State)
+	}
+	for _, r := range "changed" { // a done reason: refused, still asking
+		m = sendRune(m, r)
+	}
+	m = sendKey(m, tea.KeyEnter)
+	if m.mode != modeReason || m.err == nil {
+		t.Fatalf("a done reason should be refused and keep asking (mode %v, err %v)", m.mode, m.err)
+	}
+	m.textinput.SetValue("")
+	for _, r := range "ntbf" {
+		m = sendRune(m, r)
+	}
+	m = sendKey(m, tea.KeyEnter)
+	fresh, _ := loadTask(path)
+	if m.mode != modeBrowse || fresh.State != task.StateNotDo || fresh.Resolution != "not-to-be-fixed" {
+		t.Fatalf("after ntbf: mode %v, %s/%s", m.mode, fresh.State, fresh.Resolution)
+	}
+}
