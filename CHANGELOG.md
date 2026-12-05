@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.4.0 (unreleased)
+This version prepares pin for a project that several people work on through one shared repository. Until now a ticket was known only by its number, and two people working apart could each create a ticket with the same number. Each new ticket can now also carry a short permanent key, and a project can keep some tickets private to one machine while sharing the rest. To see what sharing would change in a project before anything moves, run `pin share --init --dry-run`. A project that turns none of this on works as it did before.
+
 Tickets that travel with the repo, part one: identity and privacy. Design: `design/ids-for-many-contributors.md` (pin #54). Nothing changes for a scope that uses neither feature, apart from the actor on new log lines.
 
 - **End-to-end check against a real remote.** `scripts/e2e_collab.py` plays several contributors through one shared scope: 11 scenarios against a local bare repository, and 6 more with `--github OWNER/REPO` that open and merge pull requests in a private scratch repository. First full run 2026-12-01: 17 scenarios, 88 checks, all passing. Two things only the forge could show: `Closes-Pin` closes the ticket after a merge commit, a squash and a rebase merge alike; and two pull requests that change one ticket conflict on GitHub, which merges tickets as plain text (the merge driver is per clone), until `main` is merged into the branch locally.
