@@ -619,8 +619,16 @@ func addLog(t *task.Task, message string) {
 	t.UpdatedAt = time.Now()
 }
 
+// changeState is the one place a state is set, so it is also where a
+// resolution is kept true: finishing records "changed", and any other move
+// clears it (a reopened ticket has not ended; a NOTDO gets its reason from
+// the command that closed it, see resolveClose).
 func changeState(t *task.Task, newState task.State) {
 	t.State = newState
+	t.Resolution = ""
+	if stateRoleOf(newState) == "DONE" {
+		t.Resolution = task.ResolutionChanged
+	}
 	t.UpdatedAt = time.Now()
 	if newState == task.StateBegun {
 		now := time.Now()

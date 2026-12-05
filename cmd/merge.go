@@ -697,6 +697,13 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 	if !stateFromFirst {
 		merged.State = second.State
 	}
+	// how a ticket ended belongs to the state it ended in: it travels with
+	// whichever side's state stands
+	if merged.State == second.State && merged.State != first.State {
+		merged.Resolution = second.Resolution
+	} else if merged.Resolution == "" && merged.State == second.State {
+		merged.Resolution = second.Resolution
+	}
 	if !pick("priority", fmt.Sprint(base.Priority), fmt.Sprint(first.Priority), fmt.Sprint(second.Priority), "priority ") {
 		merged.Priority = second.Priority
 	}

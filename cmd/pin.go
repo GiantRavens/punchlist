@@ -315,6 +315,10 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		From:          from,
 		Path:          filePath,
 	}
+	// a ticket filed already done records finished work: it ended as changed
+	if stateRoleOf(state) == "DONE" {
+		newTask.Resolution = task.ResolutionChanged
+	}
 	// a default h1 body; --ticket seeds the Problem/Approach/Acceptance scaffold,
 	// and the fill flags (--problem/--approach/--acceptance/--body-file) author it
 	body, err := composeTaskBody(fullTitle, flags)

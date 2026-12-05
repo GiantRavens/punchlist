@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
+	"punchlist/task"
 	"strconv"
 	"strings"
 	"time"
@@ -58,6 +59,13 @@ func newShowCmd() *cobra.Command {
 			}
 			if t.Assignee != "" {
 				fmt.Printf("Assignee: %s\n", stripControl(t.Assignee))
+			}
+			if t.Resolution != "" {
+				if m := task.ResolutionMeaning(t.Resolution); m != "" {
+					fmt.Printf("Resolution: %s (%s)\n", stripControl(t.Resolution), m)
+				} else {
+					fmt.Printf("Resolution: %s\n", stripControl(t.Resolution))
+				}
 			}
 			if vis := scopeVisibility(); vis != nil {
 				fmt.Printf("Visibility: %s\n", vis(t.Path))

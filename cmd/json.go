@@ -23,6 +23,7 @@ type taskListView struct {
 	Title        string     `json:"title"`
 	State        task.State `json:"state"`
 	Priority     int        `json:"priority,omitempty"`
+	Resolution   string     `json:"resolution,omitempty"`
 	Assignee     string     `json:"assignee,omitempty"`
 	LegacyID     int        `json:"legacy_id,omitempty"`
 	From         string     `json:"from,omitempty"`
@@ -91,6 +92,7 @@ func listViews(tasks []*task.Task) []taskListView {
 			Title:         t.Title,
 			State:         t.State,
 			Priority:      t.Priority,
+			Resolution:    t.Resolution,
 			Assignee:      t.Assignee,
 			LegacyID:      t.LegacyID,
 			From:          t.From,
