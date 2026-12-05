@@ -1,0 +1,90 @@
+package cmd
+
+import (
+	"strings"
+	"testing"
+)
+
+func loadForTest(t *testing.T, id int) (state, resolution, dupeOf, milestone string) {
+	t.Helper()
+	path, err := findTaskFile(id)
+	if err != nil {
+		t.Fatalf("task %d: %v", id, err)
+	}
+	tk, err := loadTask(path)
+	if err != nil {
+		t.Fatalf("task %d: %v", id, err)
+	}
+	return string(tk.State), tk.Resolution, tk.DuplicateOf, tk.Milestone
+}
+
+func TestADuplicatePointsAtItsOriginalAndTheOriginalKeepsTheCount(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	for _, title := range []string{"the original", "a copy", "a copy of the copy", "unrelated"} {
+		executeCommand("todo", title)
+	}
+	executeCommand("dupe", "2", "of", "1")
+	executeCommand("dupe", "3", "of", "2") // a chain is followed to the original
+	executeCommand("dupe", "1", "of", "1") // itself: refused
+	executeCommand("dupe", "1", "of", "4") // it has duplicates of its own: refused
+
+	_, _, original, _ := loadForTest(t, 2)
+	if original == "" {
+		t.Fatal("task 2 has no duplicate_of")
+	}
+	for _, id := range []int{2, 3} {
+		if state, res, of, _ := loadForTest(t, id); state != "NOTDO" || res != "duplicate" || of != original {
+			t.Errorf("task %d: %s %s of %q, want NOTDO duplicate of %q", id, state, res, of, original)
+		}
+	}
+	if state, res, of, _ := loadForTest(t, 1); state != "TODO" || res != "" || of != "" {
+		t.Errorf("the original changed: %s %s %s", state, res, of)
+	}
+	out, _ := executeCommand("show", "1")
+	if !strings.Contains(out, "Duplicates: 2 (2, 3)") {
+		t.Errorf("show does not count the duplicates:\n%s", out)
+	}
+	// a reopened ticket is no longer a copy
+	executeCommand("todo", "3")
+	if state, res, of, _ := loadForTest(t, 3); state != "TODO" || res != "" || of != "" {
+		t.Errorf("reopened: %s %s %s", state, res, of)
+	}
+}
+
+func TestAMilestoneIsATargetManyTicketsShare(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "ship the parser", "pri:p1", "ms:1.5.0")
+	executeCommand("todo", "write the docs", "milestone:1.5.0")
+	executeCommand("todo", "someday")
+	executeCommand("done", "2")
+	executeCommand("milestone", "3", "2026-q1")
+	executeCommand("milestone", "3", "bad: name") // refused, nothing changes
+
+	for id, want := range map[int]string{1: "1.5.0", 2: "1.5.0", 3: "2026-q1"} {
+		if _, _, _, got := loadForTest(t, id); got != want {
+			t.Errorf("task %d milestone %q, want %q", id, got, want)
+		}
+	}
+	out, _ := executeCommand("ls", "--milestone", "1.5.0")
+	if !strings.Contains(out, "ship the parser P1 ms:1.5.0") || !strings.Contains(out, "write the docs") || strings.Contains(out, "someday") {
+		t.Errorf("ls --milestone:\n%s", out)
+	}
+	counts, err := milestoneCounts()
+	if err != nil || len(counts) != 2 {
+		t.Fatalf("counts: %+v, %v", counts, err)
+	}
+	if c := counts[0]; c.Milestone != "1.5.0" || c.Open != 1 || c.Closed != 1 || c.Unscreened != 0 {
+		t.Errorf("1.5.0: %+v", c)
+	}
+	if c := counts[1]; c.Milestone != "2026-q1" || c.Open != 1 || c.Unscreened != 1 {
+		t.Errorf("2026-q1: %+v", c)
+	}
+	executeCommand("milestone", "3", "none")
+	if _, _, _, got := loadForTest(t, 3); got != "" {
+		t.Errorf("cleared milestone is %q", got)
+	}
+}

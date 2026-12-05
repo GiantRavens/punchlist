@@ -112,6 +112,19 @@ pin ls --unscreened                       # open tasks nobody has ranked
 
 A task with no priority is unscreened: nobody has decided how much it matters. In the file the rank is a plain number, `priority: 1`.
 
+### Duplicates and milestones
+
+```bash
+pin dupe 14 of 9                  # close 14 as a duplicate of 9
+pin show 9                        # lists its duplicates and their count
+pin todo "write the docs" ms:1.5.0
+pin milestone 12 13 1.5.0         # set it on existing tasks (none clears)
+pin ls --milestone 1.5.0
+pin milestones                    # open, closed, unscreened and share done, per milestone
+```
+
+A milestone is a target many tasks share: a version, a date or an event. It is not a state.
+
 ### How a task ended: resolution
 
 ```bash

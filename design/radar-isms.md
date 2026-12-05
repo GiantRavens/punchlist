@@ -1,6 +1,6 @@
 # What a pin is, and the Radar ideas it adopts
 
-Status: draft 2026-12-05. Parts 1 (priority) and 2 (resolution) are built on branch `radar-isms`. The rest is not built.
+Status: draft 2026-12-05. Parts 1 to 4 (priority, resolution, duplicates, milestone) are built on branch `radar-isms`. The rest is not built.
 
 ## What a pin is
 
@@ -79,12 +79,14 @@ Reopening a pin clears its resolution. In a merge, the resolution travels with t
 
 Why it is next: a rule that closes old pins is only safe if each closure says so.
 
-## 3. Duplicates
+## 3. Duplicates (built)
 
 `pin dupe 14 of 9` closes 14 with `resolution: duplicate` and `duplicate_of:` set to 9's key.
 `pin show 9` lists its duplicates and their count. A high count is evidence the pin matters.
+A chain is followed to the real original. A pin with duplicates of its own cannot be made a
+duplicate until they are pointed elsewhere. Not built: telling the duplicates when the original closes.
 
-## 4. Milestone
+## 4. Milestone (built)
 
 `milestone:` is a short name: a version, a date or an event. `pin ls --milestone 1.5.0` filters, and
 `pin milestones` shows each one with its open, closed and unscreened counts. A milestone is a
