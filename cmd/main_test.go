@@ -658,11 +658,11 @@ func TestAClosedTicketSaysHowItEnded(t *testing.T) {
 	executeCommand("done", "1")
 	executeCommand("done", "2", "as:already-satisfied")
 	executeCommand("notdo", "3", "as:ntbf")
-	executeCommand("notdo", "4")
+	executeCommand("notdo", "4")                // no reason: refused, nothing changes
 	executeCommand("done", "5", "as:duplicate") // a not-done reason: refused, nothing changes
 	executeCommand("done", "filed already done")
 	for id, want := range map[int]string{1: "DONE/changed", 2: "DONE/already-satisfied", 3: "NOTDO/not-to-be-fixed",
-		4: "NOTDO/", 5: "TODO/", 6: "DONE/changed"} {
+		4: "TODO/", 5: "TODO/", 6: "DONE/changed"} {
 		if got := resolutionOf(id); got != want {
 			t.Errorf("task %d: %s, want %s", id, got, want)
 		}
@@ -680,5 +680,32 @@ func TestAClosedTicketSaysHowItEnded(t *testing.T) {
 	out, _ := executeCommand("show", "2")
 	if !strings.Contains(out, "Resolution: already-satisfied (other work had already done it)") {
 		t.Errorf("show: %s", out)
+	}
+	// pin set holds to the same rule
+	executeCommand("set", "5", "--state", "notdo") // no reason: refused
+	if got := resolutionOf(5); got != "TODO/" {
+		t.Errorf("pin set --state notdo with no reason: %s", got)
+	}
+	executeCommand("set", "5", "--state", "notdo", "--as", "dupe")
+	if got := resolutionOf(5); got != "NOTDO/duplicate" {
+		t.Errorf("pin set --state notdo --as dupe: %s", got)
+	}
+	executeCommand("set", "1", "--pri", "2", "--as", "aged-out") // a reason with no close: refused
+	if got := resolutionOf(1); got != "DONE/changed" {
+		t.Errorf("--as without a closing state: %s", got)
+	}
+	// the scope's own setting turns the question off
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	cfg.RequireResolution = &off
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	executeCommand("notdo", "4")
+	if got := resolutionOf(4); got != "NOTDO/" {
+		t.Errorf("with require_resolution: false: %s", got)
 	}
 }

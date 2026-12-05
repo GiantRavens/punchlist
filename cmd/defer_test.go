@@ -28,7 +28,7 @@ func TestDeferAndNotDoAreDistinctStates(t *testing.T) {
 	if _, err := executeCommand("defer", "1"); err != nil {
 		t.Fatalf("defer: %v", err)
 	}
-	if _, err := executeCommand("notdo", "2"); err != nil {
+	if _, err := executeCommand("notdo", "2", "as:not-to-be-fixed"); err != nil {
 		t.Fatalf("notdo: %v", err)
 	}
 

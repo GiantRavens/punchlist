@@ -122,7 +122,7 @@ pin notdo 12 as:duplicate          # another task covers it (as:dupe)
 pin notdo 12 as:aged-out           # closed by a rule because nobody touched it
 ```
 
-The others are `behaves-correctly`, `cannot-reproduce`, `insufficient-information` and `third-party`. The reason is one line in the file, `resolution: aged-out`, and reopening the task clears it. Set `require_resolution: true` in `.punchlist/config.yaml` to make `pin notdo` refuse a close with no reason.
+The others are `behaves-correctly`, `cannot-reproduce`, `insufficient-information` and `third-party`. The reason is one line in the file, `resolution: aged-out`, and reopening the task clears it. `pin notdo` with no reason is refused. A scope that does not want to be asked sets `require_resolution: false` in `.punchlist/config.yaml`.
 
 ## Listing, searching, and inspecting tasks
 

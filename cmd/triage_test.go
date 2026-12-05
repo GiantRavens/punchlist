@@ -166,7 +166,7 @@ func TestTriageBypassIsReported(t *testing.T) {
 		t.Fatalf("working an accepted ticket does not un-accept it:\n%s", out)
 	}
 	// review finding 2: declined by a maintainer, reopened by a contributor
-	actAs(cs, "alice", "alice@test", "notdo", "1")
+	actAs(cs, "alice", "alice@test", "notdo", "1", "as:not-to-be-fixed")
 	c = pinProcess(bin, cs, "alice", "bob@test", "todo", "1")
 	e.Reset()
 	c.Stderr = &e

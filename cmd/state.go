@@ -334,7 +334,7 @@ func newNotDoCmd() *cobra.Command {
 			"  pin notdo 12 as:insufficient-information\n" +
 			"  pin notdo 12 as:third-party        it is someone else's to do\n" +
 			"  pin notdo 12 as:aged-out           closed by a rule because nobody touched it\n\n" +
-			"A scope with require_resolution: true in .punchlist/config.yaml refuses a notdo with no reason.\n",
+			"A notdo with no reason is refused. A scope can stop asking with\nrequire_resolution: false in .punchlist/config.yaml.\n",
 		Args: cobra.MinimumNArgs(1),
 		// Allow titles that begin with `--` (e.g. `pin todo "--rerun the orca cycle"`)
 		// to pass through cobra's flag parser as plain args. State-creation commands
@@ -363,7 +363,7 @@ func newNotDoCmd() *cobra.Command {
 				return
 			}
 			if resolution == "" && resolutionRequired() {
-				failf("This scope asks how a ticket ended (require_resolution: true). Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s\n",
+				failf("Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s. (A scope can stop asking with require_resolution: false in .punchlist/config.yaml.)\n",
 					strings.Join(args, " "), strings.Join(task.ResolutionsFor(false), ", "))
 				return
 			}
@@ -547,10 +547,16 @@ func takeResolution(args []string, done bool) (rest []string, resolution string,
 	return rest, resolution, nil
 }
 
-// resolutionRequired reports a scope that refuses a notdo with no reason.
+// resolutionRequired reports whether a notdo must say how the ticket ended.
+// It must, unless the scope's config says require_resolution: false. A
+// closure with no reason cannot be read later, so asking is the default and
+// not asking is the setting.
 func resolutionRequired() bool {
 	cfg, err := config.LoadConfig()
-	return err == nil && cfg != nil && cfg.RequireResolution != nil && *cfg.RequireResolution
+	if err != nil || cfg == nil || cfg.RequireResolution == nil {
+		return true
+	}
+	return *cfg.RequireResolution
 }
 
 // closeTasks moves tasks to a closed state and records how each ended.
