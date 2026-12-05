@@ -138,10 +138,10 @@ func TestSetReviewFindings(t *testing.T) {
 	}
 
 	// 4: a state already there under another of its names is no change
-	cs.as("alice", "followup", "1")
+	cs.as("alice", "block", "1")
 	before := cs.read("alice", path)
-	if out := cs.as("alice", "set", "1", "--state", "followup"); !strings.Contains(out, "unchanged") || cs.read("alice", path) != before {
-		t.Fatalf("FOLLOWUP and CONFIRM are one state:\n%s", out)
+	if out := cs.as("alice", "set", "1", "--state", "blocked"); !strings.Contains(out, "unchanged") || cs.read("alice", path) != before {
+		t.Fatalf("BLOCK and BLOCKED are one state:\n%s", out)
 	}
 
 	// 5: --assign checks what pin assign checks

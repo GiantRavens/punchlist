@@ -42,11 +42,6 @@ func DefaultStates() []StateConfig {
 			TuiHotkey: "b",
 		},
 		{
-			Name:      "FOLLOWUP",
-			Aliases:   []string{"followup", "CONFIRM", "confirm"},
-			TuiHotkey: "f",
-		},
-		{
 			Name:      "PROPOSED",
 			Aliases:   []string{"proposed", "PROPOSE", "propose"},
 			TuiHotkey: "p",
@@ -67,6 +62,17 @@ func DefaultStates() []StateConfig {
 			TuiHotkey: "d",
 		},
 	}
+}
+
+// FollowupState is the state pin shipped by default until 1.4: FOLLOWUP, also
+// spelled CONFIRM. It left the defaults because it held three meanings under
+// one name: waiting on someone (BLOCKED says that), checking a fix, and a
+// record of someone else's commitment, which is not a ticket at all
+// (design/radar-isms.md). It is still a state any scope may have: a scope made
+// before 1.4 lists it in its config.yaml and keeps it, and a new scope adds
+// these lines to `states:` if it wants it.
+func FollowupState() StateConfig {
+	return StateConfig{Name: "FOLLOWUP", Aliases: []string{"followup", "CONFIRM", "confirm"}, TuiHotkey: "f"}
 }
 
 // DefaultStateCatalog returns a catalog based on default states.

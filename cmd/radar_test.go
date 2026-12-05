@@ -3,6 +3,8 @@ package cmd
 import (
 	"strings"
 	"testing"
+
+	"punchlist/config"
 )
 
 func loadForTest(t *testing.T, id int) (state, resolution, dupeOf, milestone string) {
@@ -86,5 +88,39 @@ func TestAMilestoneIsATargetManyTicketsShare(t *testing.T) {
 	executeCommand("milestone", "3", "none")
 	if _, _, _, got := loadForTest(t, 3); got != "" {
 		t.Errorf("cleared milestone is %q", got)
+	}
+}
+
+func TestFollowupIsNotADefaultStateAndAScopeCanAddIt(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "ask about the contract")
+
+	executeCommand("followup", "1") // this scope has no such state: refused
+	if state, _, _, _ := loadForTest(t, 1); state != "TODO" {
+		t.Fatalf("followup moved the ticket to %s in a scope without the state", state)
+	}
+
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range cfg.States {
+		if st.Name == "FOLLOWUP" {
+			t.Fatal("pin init still writes FOLLOWUP")
+		}
+	}
+	cfg.States = append(cfg.States, config.FollowupState())
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	executeCommand("followup", "1")
+	if state, _, _, _ := loadForTest(t, 1); state != "FOLLOWUP" {
+		t.Fatalf("with the state in the scope's config, followup gave %s", state)
+	}
+	executeCommand("confirm", "1") // the other spelling is the same state
+	if state, _, _, _ := loadForTest(t, 1); state != "FOLLOWUP" {
+		t.Fatalf("confirm gave %s", state)
 	}
 }

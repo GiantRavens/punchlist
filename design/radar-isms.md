@@ -1,6 +1,6 @@
 # What a pin is, and the Radar ideas it adopts
 
-Status: draft 2026-12-05. Parts 1 to 4 (priority, resolution, duplicates, milestone) are built on branch `radar-isms`. The rest is not built.
+Status: draft 2026-12-05. Parts 1 to 4 (priority, resolution, duplicates, milestone) and the default states are built on branch `radar-isms`. The rest is not built.
 
 ## What a pin is
 
@@ -110,7 +110,7 @@ count in `pin summary` are part of the feature, not an addition to it.
 `component:` is a path such as `forge/kernel`. A scope's config may name an owner for a component,
 and a new pin filed there starts assigned to that owner.
 
-## Default states
+## Default states (built, except VERIFY)
 
 The states pin ships with become:
 
@@ -123,8 +123,10 @@ waiting on someone (BLOCKED, with who), checking a fix (VERIFY), and someone els
 (not a pin). A scope that wants a FOLLOWUP state adds it to its own `config.yaml`, as it can add
 any state, and pin treats it like any other custom state.
 
-Existing scopes keep working. A scope whose config already names FOLLOWUP keeps it. A scope on the
-built-in defaults with pins in FOLLOWUP is reported by `pin doctor`, with the command to move them.
+Existing scopes keep working. `pin init` has always written the state list into a scope's
+`config.yaml`, so every scope made before this change names FOLLOWUP and keeps it. A scope that
+does not list it and has pins in FOLLOWUP is reported by `pin doctor`, with the commands to move
+them. `pin followup` in a scope without the state changes nothing and prints the lines to add.
 
 ## What is not adopted
 
