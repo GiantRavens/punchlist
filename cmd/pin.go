@@ -21,6 +21,7 @@ type createOptions struct {
 	depends   []int
 	from      string // as typed after from:
 	milestone string
+	component string
 }
 
 // ticketScaffold seeds the body of a --ticket task with the three
@@ -307,6 +308,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		State:         state,
 		Priority:      opts.priority,
 		Milestone:     opts.milestone,
+		Component:     opts.component,
 		Tags:          opts.tags,
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
@@ -317,6 +319,10 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		From:          from,
 		Path:          filePath,
 		Originator:    currentActor(),
+	}
+	// a ticket filed into an owned component goes to its owner
+	if owner := componentOwner(opts.component); owner != "" {
+		newTask.Assignee = owner
 	}
 	// a ticket filed already done records finished work: it ended as changed
 	if stateRoleOf(state) == "DONE" {
@@ -451,6 +457,12 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 		value := strings.TrimSpace(parts[1])
 
 		switch normKey {
+		case "component":
+			name, err := cleanComponent(value)
+			if err != nil {
+				return opts, err
+			}
+			opts.component = name
 		case "milestone":
 			name, err := cleanMilestone(value)
 			if err != nil {
@@ -582,6 +594,8 @@ func normalizeModifierKey(key string) (string, bool) {
 		return "from", true
 	case "ms", "milestone":
 		return "milestone", true
+	case "comp", "component":
+		return "component", true
 	default:
 		return "", false
 	}

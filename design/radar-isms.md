@@ -1,6 +1,6 @@
 # What a pin is, and the Radar ideas it adopts
 
-Status: draft 2026-12-05. Parts 1 to 5 (priority, resolution, duplicates, milestone, originator and VERIFY) and the default states are built on branch `radar-isms`. The rest is not built.
+Status: draft 2026-12-05. All six parts and the default states are built on branch `radar-isms`. What remains is listed under each part and in Open questions.
 
 ## What a pin is
 
@@ -107,7 +107,7 @@ VERIFY is off unless a scope turns it on. A person working alone closes their ow
 Radar's weakness here was that nobody counted the Verify queue. `pin ls --to-verify` lists what
 waits for the person asking. Not built: the count in a summary.
 
-## 6. Component
+## 6. Component (built)
 
 `component:` is a path such as `forge/kernel`. A scope's config may name an owner for a component,
 and a new pin filed there starts assigned to that owner.

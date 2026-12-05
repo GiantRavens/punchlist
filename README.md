@@ -112,6 +112,17 @@ pin ls --unscreened                       # open tasks nobody has ranked
 
 A task with no priority is unscreened: nobody has decided how much it matters. In the file the rank is a plain number, `priority: 1`.
 
+### Components
+
+```bash
+pin todo "sweep exits zero" comp:forge/kernel
+pin component 12 13 forge/kernel   # none clears
+pin ls --component forge           # everything under forge
+pin components                     # counts and owner per component
+```
+
+A component is a path that says whose area a task is in. Name owners under `components:` in `.punchlist/config.yaml` (`forge/kernel: agent:kernel`) and a task filed there starts assigned to its owner.
+
 ### Having work checked: VERIFY
 
 ```bash

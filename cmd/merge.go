@@ -699,18 +699,20 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 	}
 	// how a ticket ended belongs to the state it ended in: it travels with
 	// whichever side's state stands
-	if merged.State == second.State && merged.State != first.State {
-		merged.Resolution = second.Resolution
-	} else if merged.Resolution == "" && merged.State == second.State {
-		merged.Resolution = second.Resolution
+	// with the link a duplicate carries
+	if merged.State == second.State && (merged.State != first.State || merged.Resolution == "") {
+		merged.Resolution, merged.DuplicateOf = second.Resolution, second.DuplicateOf
+	}
+	if merged.Resolution != "duplicate" {
+		merged.DuplicateOf = ""
 	}
 	// the plain fields with no log marker: a change on one side stands, and
 	// where both changed it the later side wins like any other field
 	if !pick("", base.Milestone, first.Milestone, second.Milestone, "milestone ") {
 		merged.Milestone = second.Milestone
 	}
-	if merged.Resolution == second.Resolution && second.DuplicateOf != "" && first.DuplicateOf == "" {
-		merged.DuplicateOf = second.DuplicateOf
+	if !pick("", base.Component, first.Component, second.Component, "component ") {
+		merged.Component = second.Component
 	}
 	if !pick("priority", fmt.Sprint(base.Priority), fmt.Sprint(first.Priority), fmt.Sprint(second.Priority), "priority ") {
 		merged.Priority = second.Priority

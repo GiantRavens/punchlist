@@ -30,6 +30,9 @@ type Config struct {
 	// RequireResolution: `pin notdo` must say how the ticket ended. On unless
 	// a scope sets it false.
 	RequireResolution *bool `yaml:"require_resolution,omitempty"`
+	// Components names an owner for a component path: a ticket filed there
+	// starts assigned to them.
+	Components map[string]string `yaml:"components,omitempty"`
 	// Extra keeps fields a newer pin wrote, so saving the config (every
 	// create does) puts them back instead of dropping them.
 	Extra map[string]interface{} `yaml:",inline"`
