@@ -14,12 +14,13 @@ import (
 
 // options extracted from creation modifiers
 type createOptions struct {
-	priority int
-	due      *time.Time
-	tags     []string
-	state    string
-	depends  []int
-	from     string // as typed after from:
+	priority  int
+	due       *time.Time
+	tags      []string
+	state     string
+	depends   []int
+	from      string // as typed after from:
+	milestone string
 }
 
 // ticketScaffold seeds the body of a --ticket task with the three
@@ -305,6 +306,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		Title:         title,
 		State:         state,
 		Priority:      opts.priority,
+		Milestone:     opts.milestone,
 		Tags:          opts.tags,
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
@@ -448,6 +450,12 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 		value := strings.TrimSpace(parts[1])
 
 		switch normKey {
+		case "milestone":
+			name, err := cleanMilestone(value)
+			if err != nil {
+				return opts, err
+			}
+			opts.milestone = name
 		case "pri":
 			priority, err := task.ParsePriority(value)
 			if err != nil {
@@ -571,6 +579,8 @@ func normalizeModifierKey(key string) (string, bool) {
 		return "depends", true
 	case "from":
 		return "from", true
+	case "ms", "milestone":
+		return "milestone", true
 	default:
 		return "", false
 	}

@@ -626,6 +626,7 @@ func addLog(t *task.Task, message string) {
 func changeState(t *task.Task, newState task.State) {
 	t.State = newState
 	t.Resolution = ""
+	t.DuplicateOf = "" // a reopened ticket is no longer a copy of another
 	if stateRoleOf(newState) == "DONE" {
 		t.Resolution = task.ResolutionChanged
 	}

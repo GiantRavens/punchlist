@@ -60,6 +60,19 @@ func newShowCmd() *cobra.Command {
 			if t.Assignee != "" {
 				fmt.Printf("Assignee: %s\n", stripControl(t.Assignee))
 			}
+			if t.Milestone != "" {
+				fmt.Printf("Milestone: %s\n", stripControl(t.Milestone))
+			}
+			if t.DuplicateOf != "" {
+				fmt.Printf("Duplicate of: %s\n", stripControl(t.DuplicateOf))
+			}
+			if kids := duplicatesOf(t); len(kids) > 0 {
+				ids := make([]string, len(kids))
+				for i, k := range kids {
+					ids[i] = fmt.Sprint(k.ID)
+				}
+				fmt.Printf("Duplicates: %d (%s)\n", len(kids), strings.Join(ids, ", "))
+			}
 			if t.Resolution != "" {
 				if m := task.ResolutionMeaning(t.Resolution); m != "" {
 					fmt.Printf("Resolution: %s (%s)\n", stripControl(t.Resolution), m)
