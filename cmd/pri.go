@@ -3,7 +3,7 @@ package cmd
 import (
 	"fmt"
 	"punchlist/task"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -29,6 +29,13 @@ func changePriority(tsk *task.Task, newPri int, now time.Time) (msg string, chan
 	}
 }
 
+func capitalizeFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
 // newPriCmd sets or clears the priority on existing tasks.
 //
 // Grammar: pin pri <id> [<id> ...] <priority>
@@ -41,19 +48,29 @@ func newPriCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "pri [id ...] [priority]",
 		Aliases: []string{"PRI", "priority"},
-		Short:   "Set or clear the priority on one or more tasks (0 clears)",
-		Args:    cobra.MinimumNArgs(2),
+		Short:   "Set the priority on one or more tasks: p1 to p4 (0 or none clears it, leaving the task unscreened)",
+		Long: `Set the priority on one or more tasks.
+
+  P1  show stopper
+  P2  expected
+  P3  important
+  P4  nice to have
+
+A task with no priority is unscreened: nobody has decided how much it
+matters. "pin ls --unscreened" lists those.
+
+  pin pri 12 p1
+  pin pri 12 13 14 3
+  pin pri 12 none`,
+		Args: cobra.MinimumNArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
 			priArg := args[len(args)-1]
-			newPri, err := strconv.Atoi(priArg)
+			// one reader for every place a priority is typed: p1 to p4, a
+			// number in range, and 0 or none to clear (a typo like
+			// `pin pri 12 99` is refused here as it is at create)
+			newPri, err := task.ParsePriority(priArg)
 			if err != nil {
-				failf("Invalid priority %q: must be an integer (0 clears)\n", priArg)
-				return
-			}
-			// the range create has always enforced; without it here a typo
-			// (`pin pri 12 99`) made a priority nothing else would accept
-			if newPri < 0 || newPri > 10 {
-				failf("Invalid priority %d: must be between 0 and 10 (0 clears)\n", newPri)
+				failf("%s\n", capitalizeFirst(err.Error()))
 				return
 			}
 

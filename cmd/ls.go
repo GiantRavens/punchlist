@@ -46,6 +46,11 @@ func newLsCmd() *cobra.Command {
 			lsAssignee, _ := cmd.Flags().GetString("assignee")
 			lsMine, _ := cmd.Flags().GetBool("mine")
 			lsUnassigned, _ := cmd.Flags().GetBool("unassigned")
+			lsUnscreened, _ := cmd.Flags().GetBool("unscreened")
+			if lsUnscreened && lsPriority != 0 {
+				failf("--unscreened and --pri cannot both be given: an unscreened ticket has no priority\n")
+				return
+			}
 			if lsMine {
 				if lsAssignee != "" {
 					failf("--mine and --assignee cannot both be given\n")
@@ -252,6 +257,17 @@ func newLsCmd() *cobra.Command {
 				tasks = kept
 			}
 
+			// unscreened: waiting for work, and nobody has said how much it matters
+			if lsUnscreened {
+				var kept []*task.Task
+				for _, t := range tasks {
+					if isUnscreened(stateCatalog, t) {
+						kept = append(kept, t)
+					}
+				}
+				tasks = kept
+			}
+
 			// filter to tasks whose dependencies are all DONE
 			if lsReady {
 				taskMap := buildTaskMap(tasksPath)
@@ -314,7 +330,7 @@ func newLsCmd() *cobra.Command {
 					displayTitle,
 				}
 				if t.Priority > 0 {
-					lineParts = append(lineParts, fmt.Sprintf("pri:%d", t.Priority))
+					lineParts = append(lineParts, task.PriorityLabel(t.Priority))
 				}
 				if t.Due != nil {
 					lineParts = append(lineParts, fmt.Sprintf("due:%s", formatDueDate(t.Due)))
@@ -337,7 +353,8 @@ func newLsCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().Int("pri", 0, "Filter by priority")
+	cmd.Flags().Int("pri", 0, "Filter by priority (1 is P1)")
+	cmd.Flags().Bool("unscreened", false, "Show only open tickets with no priority: nobody has decided how much they matter")
 	cmd.Flags().Bool("private", false, "Show only tickets in tasks/private (sharing scopes)")
 	cmd.Flags().Bool("shared", false, "Show only tickets that travel with the repo (sharing scopes)")
 	cmd.Flags().String("assignee", "", "Show only tickets assigned to this person (a name matches name@anyhost)")

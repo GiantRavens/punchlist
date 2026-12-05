@@ -607,3 +607,32 @@ func hasTag(tags []string, tag string) bool {
 	}
 	return false
 }
+
+func TestPriorityIsTypedAndShownAsP1ToP4AndUnscreenedIsListed(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "the release is broken", "pri:p1")
+	executeCommand("todo", "tidy the readme", "pri:4")
+	executeCommand("todo", "nobody has looked at this")
+	executeCommand("done", "ranked by nobody, and finished")
+
+	out, _ := executeCommand("ls")
+	if !strings.Contains(out, "the release is broken P1") || !strings.Contains(out, "tidy the readme P4") || strings.Contains(out, "pri:") {
+		t.Fatalf("ls should show P1 and P4:\n%s", out)
+	}
+	out, _ = executeCommand("ls", "--unscreened")
+	if !strings.Contains(out, "nobody has looked at this") || strings.Contains(out, "release") || strings.Contains(out, "finished") {
+		t.Fatalf("--unscreened lists open tickets with no priority, and only those:\n%s", out)
+	}
+	if out, _ = executeCommand("pri", "3", "p2"); !strings.Contains(out, "priority set to 2") {
+		t.Fatalf("pin pri 3 p2: %s", out)
+	}
+	if out, _ = executeCommand("ls", "--unscreened"); strings.Contains(out, "nobody has looked") {
+		t.Fatalf("a ranked ticket is screened:\n%s", out)
+	}
+	executeCommand("todo", "bad rank", "pri:high") // refused; the message goes to stderr
+	if out, _ = executeCommand("ls"); strings.Contains(out, "bad rank") {
+		t.Fatalf("a ticket with a refused priority was still created:\n%s", out)
+	}
+}

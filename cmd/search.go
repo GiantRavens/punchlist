@@ -214,7 +214,7 @@ func newSearchCmd() *cobra.Command {
 					displayTitle,
 				}
 				if t.Priority > 0 {
-					lineParts = append(lineParts, fmt.Sprintf("pri:%d", t.Priority))
+					lineParts = append(lineParts, task.PriorityLabel(t.Priority))
 				}
 				if t.Due != nil {
 					lineParts = append(lineParts, fmt.Sprintf("due:%s", formatDueDate(t.Due)))

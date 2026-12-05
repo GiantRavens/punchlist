@@ -94,6 +94,24 @@ pin todo ../work "queue follow-up"    # create a task in a specific project
 
 ---
 
+### Priority: P1 to P4
+
+| Rank | Meaning |
+|---|---|
+| P1 | show stopper |
+| P2 | expected |
+| P3 | important |
+| P4 | nice to have |
+
+```bash
+pin todo "fix the release build" pri:p1   # pri:1 means the same
+pin pri 12 p2                             # rank an existing task
+pin pri 12 none                           # clear it
+pin ls --unscreened                       # open tasks nobody has ranked
+```
+
+A task with no priority is unscreened: nobody has decided how much it matters. In the file the rank is a plain number, `priority: 1`.
+
 ## Listing, searching, and inspecting tasks
 
 ```bash
@@ -215,7 +233,7 @@ pin browse todo
 | `n` | create a new task — input accepts the pin grammar (`fix the thing pri:1 tags:{x}`, leading state token ok) |
 | `N` | add a note to the current task |
 | `e` | open in `$EDITOR` |
-| `1`–`9`, `0` | set priority (0 = 10) |
+| `1`–`9`, `0` | set priority: `1` to `4` are P1 to P4 (0 = 10) |
 | `q` / `ctrl+c` | quit |
 
 When a state hotkey is used, the state is applied and the cursor advances to the next task. Mouse wheel scrolling is on by default (hold Shift to select text in the terminal; in tmux, wheel pass-through requires `set -g mouse on`).
