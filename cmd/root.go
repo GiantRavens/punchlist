@@ -135,6 +135,9 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newMergeableCmd())
 	cmd.AddCommand(newProposeCmd())
 	cmd.AddCommand(newDupeCmd())
+	cmd.AddCommand(newFixedCmd())
+	cmd.AddCommand(newVerifiedCmd())
+	cmd.AddCommand(newReopenCmd())
 	cmd.AddCommand(newMilestoneCmd())
 	cmd.AddCommand(newMilestonesCmd())
 

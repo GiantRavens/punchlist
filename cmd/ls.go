@@ -48,6 +48,8 @@ func newLsCmd() *cobra.Command {
 			lsUnassigned, _ := cmd.Flags().GetBool("unassigned")
 			lsUnscreened, _ := cmd.Flags().GetBool("unscreened")
 			lsMilestone, _ := cmd.Flags().GetString("milestone")
+			lsToVerify, _ := cmd.Flags().GetBool("to-verify")
+			lsOriginator, _ := cmd.Flags().GetString("originator")
 			if lsUnscreened && lsPriority != 0 {
 				failf("--unscreened and --pri cannot both be given: an unscreened ticket has no priority\n")
 				return
@@ -258,6 +260,20 @@ func newLsCmd() *cobra.Command {
 				tasks = kept
 			}
 
+			if lsToVerify || lsOriginator != "" {
+				me := currentActor()
+				var kept []*task.Task
+				for _, t := range tasks {
+					if lsToVerify && !toVerify(t, me) {
+						continue
+					}
+					if lsOriginator != "" && !assigneeMatches(t.Originator, strings.TrimPrefix(lsOriginator, "@")) {
+						continue
+					}
+					kept = append(kept, t)
+				}
+				tasks = kept
+			}
 			if cmd.Flags().Changed("milestone") {
 				want := strings.TrimSpace(lsMilestone)
 				if strings.EqualFold(want, "none") {
@@ -372,6 +388,8 @@ func newLsCmd() *cobra.Command {
 	}
 
 	cmd.Flags().Int("pri", 0, "Filter by priority (1 is P1)")
+	cmd.Flags().Bool("to-verify", false, "Show tickets waiting for you to check: in VERIFY, done by someone else, filed by you or by nobody on record")
+	cmd.Flags().String("originator", "", "Show only tickets filed by this person (a name matches name@anyhost)")
 	cmd.Flags().String("milestone", "", "Show only tickets with this milestone (none: tickets with no milestone)")
 	cmd.Flags().Bool("unscreened", false, "Show only open tickets with no priority: nobody has decided how much they matter")
 	cmd.Flags().Bool("private", false, "Show only tickets in tasks/private (sharing scopes)")

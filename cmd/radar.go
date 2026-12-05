@@ -229,9 +229,9 @@ func milestoneCounts() ([]milestoneCount, error) {
 		switch stateRole(catalog, t.State) {
 		case "DONE", "NOTDO":
 			c.Closed++
-		case "TODO", "BEGUN", "BLOCKED", "PROPOSED":
+		case "TODO", "BEGUN", "BLOCKED", "PROPOSED", "VERIFY":
 			c.Open++
-			if t.Priority == 0 {
+			if isUnscreened(catalog, t) {
 				c.Unscreened++
 			}
 		default:

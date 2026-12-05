@@ -60,6 +60,9 @@ func newShowCmd() *cobra.Command {
 			if t.Assignee != "" {
 				fmt.Printf("Assignee: %s\n", stripControl(t.Assignee))
 			}
+			if t.Originator != "" {
+				fmt.Printf("Originator: %s\n", stripControl(t.Originator))
+			}
 			if t.Milestone != "" {
 				fmt.Printf("Milestone: %s\n", stripControl(t.Milestone))
 			}

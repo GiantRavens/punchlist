@@ -1,6 +1,6 @@
 # What a pin is, and the Radar ideas it adopts
 
-Status: draft 2026-12-05. Parts 1 to 4 (priority, resolution, duplicates, milestone) and the default states are built on branch `radar-isms`. The rest is not built.
+Status: draft 2026-12-05. Parts 1 to 5 (priority, resolution, duplicates, milestone, originator and VERIFY) and the default states are built on branch `radar-isms`. The rest is not built.
 
 ## What a pin is
 
@@ -92,18 +92,20 @@ duplicate until they are pointed elsewhere. Not built: telling the duplicates wh
 `pin milestones` shows each one with its open, closed and unscreened counts. A milestone is a
 target shared by many pins. It is never a state.
 
-## 5. Originator and VERIFY
+## 5. Originator and VERIFY (built)
 
 `originator:` is who filed the pin, set once at creation. It differs from `assignee:`, who does it.
 
-VERIFY is a state between BEGUN and DONE. `pin fixed 12` moves a pin there. The originator, or a
-named checker, then runs `pin verify 12` to close it or `pin reopen 12` to send it back. The one
+VERIFY is a state between BEGUN and DONE. `pin fixed 12` moves a pin there. The originator, or
+anyone but the worker, then runs `pin verified 12` to close it or `pin reopen 12 "why"` to send it
+back. The commands are past tense on purpose: each reports what the person did. The worker may
+still run `pin done`, and the log then records that the pin was closed without being verified. The one
 who did the work is not the one who closes it. This matters most when an agent does the work.
 
 VERIFY is off unless a scope turns it on. A person working alone closes their own pins.
 
-Radar's weakness here was that nobody counted the Verify queue. `pin ls verify --mine` and the
-count in `pin summary` are part of the feature, not an addition to it.
+Radar's weakness here was that nobody counted the Verify queue. `pin ls --to-verify` lists what
+waits for the person asking. Not built: the count in a summary.
 
 ## 6. Component
 
@@ -141,5 +143,5 @@ them. `pin followup` in a scope without the state changes nothing and prints the
 
 1. Settled 2026-12-05: `pin notdo` needs a reason by default, and a scope's config can turn that off.
    Still open: `pin browse` and a scope's custom closed states close without asking.
-2. Is VERIFY the right word, or FIXED (what the worker did) with `verify` as the action?
+2. Settled in the build: the state is VERIFY; the commands are `fixed`, `verified` and `reopen`.
 3. Should P5 to P10 be retired in a later version, with `pin doctor` naming the pins that use them?

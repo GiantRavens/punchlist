@@ -83,6 +83,9 @@ type Task struct {
 	// Assignee is who has claimed the task (pin #61): an actor, as on a log
 	// line. It is advisory: it says who is on it, it does not lock anything.
 	Assignee string `yaml:"assignee,omitempty" json:"assignee,omitempty"`
+	// Originator is who filed the task: an actor, set once at creation. The
+	// assignee does the work; the originator is who it goes back to in VERIFY.
+	Originator string `yaml:"originator,omitempty" json:"originator,omitempty"`
 	// From is the ticket being worked when this one was found (pin #63): its
 	// key, or its shared number where the scope has no keys. Set at creation
 	// and never changed.
@@ -255,6 +258,8 @@ func parseFrontmatterLenient(frontmatter string) (*Task, error) {
 			task.Key = trimOuterQuotes(value)
 		case "assignee":
 			task.Assignee = value
+		case "originator":
+			task.Originator = trimOuterQuotes(value)
 		case "resolution":
 			task.Resolution = trimOuterQuotes(value)
 		case "duplicate_of":
@@ -538,7 +543,7 @@ func (t *Task) Render() ([]byte, error) {
 // parser must not copy one into Extra, where it would be written twice.
 func knownFrontmatterKey(key string) bool {
 	switch key {
-	case "id", "key", "legacy_id", "assignee", "from", "title", "state", "resolution", "duplicate_of", "milestone", "priority", "due", "tags", "created_at", "updated_at",
+	case "id", "key", "legacy_id", "assignee", "originator", "from", "title", "state", "resolution", "duplicate_of", "milestone", "priority", "due", "tags", "created_at", "updated_at",
 		"started_at", "completed_at", "external_refs", "depends_on", "depends_on_keys", "meta", "scan_allow":
 		return true
 	}
