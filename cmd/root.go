@@ -13,6 +13,8 @@ import (
 
 // build the root command and all subcommands
 func NewRootCmd() *cobra.Command {
+	// one key scan per command, never carried between commands
+	resetKeyScanCache()
 	// explain the tool up front in help output
 	longDesc := `Punchlist is a markdown-first task ticket system. Each task is a single markdown file
 with yaml frontmatter, kept in plain folders. The result is non-proprietary,
@@ -74,6 +76,12 @@ Zsh cwd hook snippet (optional, for prompt or env):
 		Long:              longDesc,
 		ValidArgsFunction: rootArgCompletion,
 		Version:           Version,
+		// cobra's own "Error:" line quotes the argument it rejects, which may
+		// be a credential someone pasted; Execute prints the error masked.
+		// And a usage dump after a bad value buries the one line that says
+		// what was wrong.
+		SilenceErrors: true,
+		SilenceUsage:  true,
 	}
 	cmd.SetVersionTemplate("pin {{.Version}}\n")
 	cmd.PersistentPreRunE = acquireCommandWriteLock
@@ -88,6 +96,14 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newDoctorCmd())
 	cmd.AddCommand(newRenumberCmd())
 	cmd.AddCommand(newVersionCmd())
+	cmd.AddCommand(newMergeFileCmd())
+	cmd.AddCommand(newResolveCmd())
+	cmd.AddCommand(newTrailersCmd())
+	cmd.AddCommand(newAssignCmd())
+	cmd.AddCommand(newLogCmd())
+	cmd.AddCommand(newEventsCmd())
+	cmd.AddCommand(newNextCmd())
+	cmd.AddCommand(newCloseMergedCmd())
 	cmd.AddCommand(newDeferCmd())
 	cmd.AddCommand(newNotDoCmd())
 	cmd.AddCommand(newDoneCmd())
@@ -109,6 +125,15 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newProblemCmd())
 	cmd.AddCommand(newApproachCmd())
 	cmd.AddCommand(newDepsCmd())
+	cmd.AddCommand(newKeysCmd())
+	cmd.AddCommand(newShareCmd())
+	cmd.AddCommand(newPrivateCmd())
+	cmd.AddCommand(newHooksCmd())
+	cmd.AddCommand(newTriageCmd())
+	cmd.AddCommand(newSetCmd())
+	cmd.AddCommand(newRetitleCmd())
+	cmd.AddCommand(newMergeableCmd())
+	cmd.AddCommand(newProposeCmd())
 
 	// keep completion available but hidden from help
 	cmd.CompletionOptions.HiddenDefaultCmd = true
@@ -156,6 +181,28 @@ func Execute() {
 				return
 			}
 		}
+		// `pin help [command]` is cobra's, which only registers it on Execute
+		if strings.EqualFold(args[0], "help") {
+			os.Args[1] = "help"
+			if err := root.Execute(); err != nil {
+				os.Exit(1)
+			}
+			return
+		}
+		// One bare word is far more often a mistyped command than a title
+		// (pins #31, #46: `pin help`, `pin statsu`, `pin lst` each made a
+		// task). A title of several words, quoted, is still created.
+		if len(args) == 1 && isBareWord(args[0]) {
+			// a state named alone is a create with its title missing
+			if catalog, err := loadStateCatalog(); err == nil {
+				if _, isState := catalog.Resolve(args[0]); isState {
+					fmt.Fprintf(os.Stderr, "missing title: pin %s \"what needs doing\"\n", args[0])
+					os.Exit(1)
+				}
+			}
+			fmt.Fprint(os.Stderr, bareWordMessage(root, args[0]))
+			os.Exit(1)
+		}
 		// treat bare args as task creation
 		if err := createTaskFromArgs(args); err != nil {
 			if printNotPunchlistError(err) {
@@ -170,10 +217,14 @@ func Execute() {
 
 	// run cobra command execution
 	if err := root.Execute(); err != nil {
+		// cobra skips PersistentPostRun when a command returns an error, so
+		// the lock taken in the pre-run would be left on disk and every
+		// later write would time out on it
+		releaseCommandWriteLock(nil, nil)
 		if printNotPunchlistError(err) {
 			os.Exit(1)
 		}
-		fmt.Fprintf(os.Stderr, "Whoops. There was an error while executing your CLI '%s'", err)
+		fmt.Fprintln(os.Stderr, redactSecrets(fmt.Sprintf("Error: %v", err)))
 		os.Exit(1)
 	}
 	// error paths inside Run funcs record failure via failf instead of
@@ -190,6 +241,95 @@ func isSubcommand(root *cobra.Command, name string) bool {
 		}
 	}
 	return false
+}
+
+// isBareWord reports a single token with no space in it: `pin statsu`, not
+// `pin "fix the importer"`.
+func isBareWord(arg string) bool {
+	arg = strings.TrimSpace(arg)
+	return arg != "" && !strings.ContainsAny(arg, " \t\n")
+}
+
+// editDistance is the Levenshtein distance, with a swap of two neighbours
+// counted as one step: the commonest typo.
+func editDistance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	d := make([][]int, len(ra)+1)
+	for i := range d {
+		d[i] = make([]int, len(rb)+1)
+		d[i][0] = i
+	}
+	for j := range d[0] {
+		d[0][j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
+				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+			}
+		}
+	}
+	return d[len(ra)][len(rb)]
+}
+
+// bareWordMessage is the refusal for `pin <word>` where word is no command:
+// what was probably meant, and how to make a task with that title anyway.
+func bareWordMessage(root *cobra.Command, word string) string {
+	lower := strings.ToLower(word)
+	best, bestDist := "", 3
+	// what people type from habit, for commands pin calls something else
+	if other, ok := map[string]string{"delete": "del", "rm": "del", "remove": "del", "list": "ls", "add": "todo", "new": "todo", "status": "ls", "stat": "ls", "get": "show", "view": "show", "cat": "show", "close": "done", "finish": "done", "open": "todo", "claim": "begun", "rename": "retitle", "title": "retitle"}[lower]; ok {
+		best, bestDist = other, 0
+	}
+	type named struct {
+		name    string
+		aliases []string
+		hidden  bool
+	}
+	commands := []named{{name: "help"}}
+	for _, c := range root.Commands() {
+		commands = append(commands, named{c.Name(), c.Aliases, c.Hidden})
+	}
+	for _, c := range commands {
+		if c.hidden {
+			continue
+		}
+		for _, name := range append([]string{c.name}, c.aliases...) {
+			if name != strings.ToLower(name) {
+				continue // the upper-case state aliases
+			}
+			limit := 2
+			if len(name) <= 3 || len(lower) <= 3 {
+				limit = 1
+			}
+			if dist := editDistance(lower, name); dist <= limit && dist < bestDist {
+				best, bestDist = name, dist
+			}
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "pin: %q is not a command, and no task was created.\n", word)
+	if best != "" {
+		fmt.Fprintf(&b, "  Did you mean:  pin %s\n", best)
+	}
+	fmt.Fprintf(&b, "  For the commands:  pin --help\n")
+	// `pin todo WORD` makes the one-word task, unless WORD would be read as
+	// a ticket (a number, a key) or as another scope's path
+	_, refErr := resolveTaskRefExact(word)
+	switch {
+	case refErr == nil:
+		fmt.Fprintf(&b, "  If you meant that ticket:  pin show %s\n", word)
+	case isPathToken(word):
+		fmt.Fprintf(&b, "  If you meant the scope in that folder:  pin ls %s\n", word)
+	default:
+		fmt.Fprintf(&b, "  To create a task with that one-word title:  pin todo %s\n", word)
+	}
+	return b.String()
 }
 
 // ignore cobra completion shim commands during implicit creation

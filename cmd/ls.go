@@ -41,6 +41,33 @@ func newLsCmd() *cobra.Command {
 			lsStatus, _ := cmd.Flags().GetString("status")
 			jsonOutput, _ := cmd.Flags().GetBool("json")
 			lsReady, _ := cmd.Flags().GetBool("ready")
+			lsPrivate, _ := cmd.Flags().GetBool("private")
+			lsShared, _ := cmd.Flags().GetBool("shared")
+			lsAssignee, _ := cmd.Flags().GetString("assignee")
+			lsMine, _ := cmd.Flags().GetBool("mine")
+			lsUnassigned, _ := cmd.Flags().GetBool("unassigned")
+			if lsMine {
+				if lsAssignee != "" {
+					failf("--mine and --assignee cannot both be given\n")
+					return
+				}
+				lsAssignee = actorName(currentActor())
+				if lsAssignee == "" {
+					failf("--mine needs a name, and yours is empty (PIN_ACTOR=%q)\n", os.Getenv("PIN_ACTOR"))
+					return
+				}
+			} else if cmd.Flags().Changed("assignee") && strings.TrimSpace(strings.TrimPrefix(lsAssignee, "@")) == "" {
+				failf("--assignee needs a name; use --unassigned for tickets nobody holds\n")
+				return
+			}
+			if lsUnassigned && lsAssignee != "" {
+				failf("--unassigned cannot be combined with --assignee or --mine\n")
+				return
+			}
+			if lsPrivate && lsShared {
+				failf("--private and --shared cannot both be given\n")
+				return
+			}
 			lsChunk, _ := cmd.Flags().GetInt("chunk")
 			lsPage, _ := cmd.Flags().GetInt("page")
 			lsLimit, _ := cmd.Flags().GetInt("limit")
@@ -148,8 +175,8 @@ func newLsCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") {
-					t, err := task.Parse(path)
+				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") && !shadowedByPrivate(tasksPath, path) {
+					t, err := loadTask(path)
 					if err != nil {
 						fmt.Fprintf(os.Stderr, "Error parsing task file %s: %v\n", path, err)
 						return nil // continue walking
@@ -190,11 +217,51 @@ func newLsCmd() *cobra.Command {
 				return
 			}
 
+			if lsAssignee != "" || lsUnassigned {
+				var kept []*task.Task
+				for _, t := range tasks {
+					if (lsUnassigned && t.Assignee == "") || (lsAssignee != "" && assigneeMatches(t.Assignee, lsAssignee)) {
+						kept = append(kept, t)
+					}
+				}
+				tasks = kept
+			}
+
+			// in a sharing scope, tickets under tasks/private are marked and
+			// can be filtered; elsewhere there is no such distinction
+			visibility := scopeVisibility()
+			privateNoted := map[string]bool{}
+			if root, rootErr := punchlistRoot(); rootErr == nil && visibility != nil {
+				privateNoted = privateNoteKeys(root)
+			}
+			if lsPrivate || lsShared {
+				if visibility == nil {
+					failf("--private and --shared need a sharing scope; run `pin share --init` first\n")
+					return
+				}
+				want := visibilityShared
+				if lsPrivate {
+					want = visibilityPrivate
+				}
+				var kept []*task.Task
+				for _, t := range tasks {
+					if visibility(t.Path) == want {
+						kept = append(kept, t)
+					}
+				}
+				tasks = kept
+			}
+
 			// filter to tasks whose dependencies are all DONE
 			if lsReady {
 				taskMap := buildTaskMap(tasksPath)
 				var ready []*task.Task
 				for _, t := range tasks {
+					// a ticket nobody has accepted is not ready, whatever
+					// its dependencies say (pin #63)
+					if stateRole(stateCatalog, t.State) == "PROPOSED" {
+						continue
+					}
 					if isTaskReady(t, taskMap, stateCatalog) {
 						ready = append(ready, t)
 					}
@@ -255,13 +322,27 @@ func newLsCmd() *cobra.Command {
 				if len(t.Tags) > 0 {
 					lineParts = append(lineParts, fmt.Sprintf("{%s}", strings.Join(t.Tags, ",")))
 				}
-				fmt.Printf("%s\n", strings.Join(lineParts, " "))
+				if t.Assignee != "" {
+					lineParts = append(lineParts, "@"+t.Assignee)
+				}
+				if visibility != nil && visibility(t.Path) == visibilityPrivate {
+					lineParts = append(lineParts, "[private]")
+				}
+				if t.Key != "" && privateNoted[strings.ToLower(t.Key)] {
+					lineParts = append(lineParts, "[+private notes]")
+				}
+				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
 		},
 	}
 
 	cmd.Flags().Int("pri", 0, "Filter by priority")
+	cmd.Flags().Bool("private", false, "Show only tickets in tasks/private (sharing scopes)")
+	cmd.Flags().Bool("shared", false, "Show only tickets that travel with the repo (sharing scopes)")
+	cmd.Flags().String("assignee", "", "Show only tickets assigned to this person (a name matches name@anyhost)")
+	cmd.Flags().Bool("mine", false, "Show only tickets assigned to you, on any of your machines")
+	cmd.Flags().Bool("unassigned", false, "Show only tickets nobody has claimed")
 	cmd.Flags().StringSlice("tag", []string{}, "Filter by tag (can be used multiple times)")
 	cmd.Flags().String("state", "", "Filter by state")
 	cmd.Flags().String("status", "", "Alias for --state")
@@ -290,6 +371,17 @@ func formatDueDate(t *time.Time) string {
 // sort tasks by the requested ordering
 func sortTasks(tasks []*task.Task, order string, reverse bool, catalog *config.StateCatalog) {
 	order = strings.ToLower(strings.TrimSpace(order))
+	// Ties are broken oldest first. A shared number already is creation
+	// order. A local number is the order this checkout first saw the task,
+	// so a ticket that arrived by a pull would sort after newer ones: where
+	// any task is numbered locally, break ties by created_at, then key.
+	byAge := false
+	for _, t := range tasks {
+		if t.LocalNumber {
+			byAge = true
+			break
+		}
+	}
 	switch order {
 	case "id":
 		sort.Slice(tasks, func(i, j int) bool {
@@ -303,10 +395,7 @@ func sortTasks(tasks []*task.Task, order string, reverse bool, catalog *config.S
 			pi := tasks[i].Priority
 			pj := tasks[j].Priority
 			if pi == pj {
-				if reverse {
-					return tasks[i].ID > tasks[j].ID
-				}
-				return tasks[i].ID < tasks[j].ID
+				return olderFirst(tasks[i], tasks[j], byAge) != reverse
 			}
 			if reverse {
 				return pi > pj
@@ -318,10 +407,7 @@ func sortTasks(tasks []*task.Task, order string, reverse bool, catalog *config.S
 			ti := tasks[i].UpdatedAt
 			tj := tasks[j].UpdatedAt
 			if ti.Equal(tj) {
-				if reverse {
-					return tasks[i].ID > tasks[j].ID
-				}
-				return tasks[i].ID < tasks[j].ID
+				return olderFirst(tasks[i], tasks[j], byAge) != reverse
 			}
 			if reverse {
 				return ti.After(tj)
@@ -336,10 +422,7 @@ func sortTasks(tasks []*task.Task, order string, reverse bool, catalog *config.S
 			ai, _ := orderIndexForState(orderIndex, stateA)
 			aj, _ := orderIndexForState(orderIndex, stateB)
 			if ai == aj {
-				if reverse {
-					return tasks[i].ID > tasks[j].ID
-				}
-				return tasks[i].ID < tasks[j].ID
+				return olderFirst(tasks[i], tasks[j], byAge) != reverse
 			}
 			if reverse {
 				return ai > aj
@@ -386,4 +469,18 @@ func maxIDWidth(tasks []*task.Task) int {
 		}
 	}
 	return width
+}
+
+// olderFirst is the tie-break for listings: by number, or (byAge) by
+// created_at, then key, then number.
+func olderFirst(a, b *task.Task, byAge bool) bool {
+	if byAge {
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.Before(b.CreatedAt)
+		}
+		if a.Key != b.Key {
+			return a.Key < b.Key
+		}
+	}
+	return a.ID < b.ID
 }

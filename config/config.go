@@ -27,6 +27,9 @@ type Config struct {
 	TitleMaxLen     int           `yaml:"title_max_len,omitempty"`
 	LsTitleMaxLen   int           `yaml:"ls_title_max_len,omitempty"`
 	Accepting       *bool         `yaml:"accepting,omitempty"`
+	// Extra keeps fields a newer pin wrote, so saving the config (every
+	// create does) puts them back instead of dropping them.
+	Extra map[string]interface{} `yaml:",inline"`
 }
 
 // whether this scope accepts new tasks (default true; set accepting: false
@@ -42,7 +45,7 @@ func DefaultIDWidth() int {
 
 // default state order for ls
 func DefaultLsStateOrder() []string {
-	return []string{"TODO", "BEGUN", "BLOCKED", "FOLLOWUP", "DEFER", "NOTDO", "DONE"}
+	return []string{"TODO", "BEGUN", "BLOCKED", "FOLLOWUP", "PROPOSED", "DEFER", "NOTDO", "DONE"}
 }
 
 // default editor insert-mode behavior for vim-style editors

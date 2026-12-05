@@ -5,7 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"punchlist/config"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,7 +17,7 @@ func newEditCmd() *cobra.Command {
 		Short: "Open a task in your editor",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -33,6 +32,14 @@ func newEditCmd() *cobra.Command {
 				return
 			}
 
+			// edit takes no lock, so the scope's min_pin is checked here
+			if root, rootErr := punchlistRoot(); rootErr == nil {
+				if err := checkMinPin(root); err != nil {
+					failf("Error: %v\n", err)
+					return
+				}
+			}
+
 			editorCommand, editorArgs := resolveEditorCommand()
 			if shouldStartInsert(editorCommand) {
 				editorArgs = append(editorArgs, "+startinsert")
@@ -42,6 +49,7 @@ func newEditCmd() *cobra.Command {
 			}
 			editorArgs = append(editorArgs, taskPath)
 
+			before, _ := os.ReadFile(taskPath)
 			cmdExec := exec.Command(editorCommand, editorArgs...)
 			cmdExec.Stdin = os.Stdin
 			cmdExec.Stdout = os.Stdout
@@ -50,6 +58,7 @@ func newEditCmd() *cobra.Command {
 				failf("Error launching editor: %v\n", err)
 				return
 			}
+			warnSecretsInFile(taskPath, before)
 		},
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -43,6 +44,7 @@ var (
 func newDoctorCmd() *cobra.Command {
 	var jsonOut bool
 	var fix bool
+	var staged bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check task files for semantic problems (and repair safe ones with --fix)",
@@ -55,12 +57,20 @@ func newDoctorCmd() *cobra.Command {
 			"finding was fixed); 1 when error/warning findings remain — cosmetic info findings never " +
 			"fail the run. Consume --json for automation.",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if staged {
+				// the commit guard: judges the git index, needs no scope here
+				return runStagedGuard()
+			}
 			report, err := runDoctor(fix)
 			if err != nil {
 				if printNotPunchlistError(err) {
 					return nil
 				}
 				return err
+			}
+			// a finding may quote a line of a ticket; none may repeat a secret
+			for i := range report.Findings {
+				report.Findings[i].Detail = redactSecrets(report.Findings[i].Detail)
 			}
 			if jsonOut {
 				out, err := json.MarshalIndent(report, "", "  ")
@@ -87,6 +97,7 @@ func newDoctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit findings as JSON")
 	cmd.Flags().BoolVar(&fix, "fix", false, "apply mechanically safe repairs")
+	cmd.Flags().BoolVar(&staged, "staged", false, "check the git index instead: private tickets, machine-local state, and credentials in ticket text (the commit guard; exits 1 on any)")
 	return cmd
 }
 
@@ -111,11 +122,6 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	allIDs := map[int]struct{}{}
 	maxID := 0
 
-	type checkedTask struct {
-		path string
-		rel  string
-		tsk  *task.Task
-	}
 	var tasks []checkedTask
 
 	err = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, err error) error {
@@ -130,7 +136,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		if relErr != nil {
 			rel = path
 		}
-		t, parseErr := task.Parse(path)
+		t, parseErr := loadTask(path)
 		if parseErr != nil {
 			report.Findings = append(report.Findings, doctorFinding{
 				File: rel, Check: "parse_error", Severity: "error", Detail: parseErr.Error(),
@@ -148,6 +154,169 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		return nil, fmt.Errorf("error walking tasks: %w", err)
 	}
 
+	// keys (pin #56): the earliest keyed task dates when this scope began
+	// minting, which is what makes a later keyless task suspicious
+	// sharing (pin #57): which ids are private, so a shared ticket that
+	// depends on one can be named
+	collab, sharing := sharingScope(root)
+	var triageWas func(*task.Task) bool
+	if collab.Triage {
+		triageWas = triageBaseline(root, collab)
+	}
+	var allTasks []*task.Task
+	for _, ct := range tasks {
+		allTasks = append(allTasks, ct.tsk)
+	}
+	privateIDs := map[int]bool{}
+	if sharing {
+		for _, ct := range tasks {
+			if isPrivatePath(root, ct.path) {
+				privateIDs[ct.tsk.ID] = true
+			}
+		}
+		if rule := gitIgnoreRule(root, "tasks/"+privateDirName+"/pin-probe.md"); rule == "" {
+			if _, gitErr := gitTopLevel(root); gitErr == nil {
+				report.Findings = append(report.Findings, doctorFinding{
+					File: ".gitignore", Check: "private_not_ignored", Severity: "error",
+					Detail: "tasks/" + privateDirName + "/ is not ignored by git, so private tickets can be committed; run `pin share --init` to restore the ignore lines",
+				})
+			}
+		}
+	}
+
+	// git tracking something under the private folder: an ignore rule does
+	// not cover a file that is already tracked
+	if sharing {
+		if tracked := trackedPrivatePaths(root); len(tracked) > 0 {
+			report.Findings = append(report.Findings, doctorFinding{
+				File: tracked[0], Check: "private_tracked", Severity: "error",
+				Detail: fmt.Sprintf("git tracks %d file(s) under tasks/%s/, so every change to them is offered for commit; take them out of git, keeping the files: git rm -r --cached -- tasks/%s (what was already committed stays in history)", len(tracked), privateDirName, privateDirName),
+			})
+		}
+	}
+	for _, ct := range tasks {
+		if info, statErr := os.Lstat(ct.path); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			report.Findings = append(report.Findings, doctorFinding{
+				File: ct.rel, ID: ct.tsk.ID, Check: "symlink_ticket", Severity: "error",
+				Detail: "this ticket file is a symbolic link; pin reads it but will not write through it. Replace it with the file itself, or remove it",
+			})
+		}
+	}
+
+	// private notes (pin #67) whose ticket is gone
+	if sharing {
+		have := map[string]bool{}
+		for _, ct := range tasks {
+			if ct.tsk.Key != "" {
+				have[strings.ToLower(ct.tsk.Key)] = true
+			}
+		}
+		var orphans []string
+		for key := range privateNoteKeys(root) {
+			if !have[key] {
+				orphans = append(orphans, key)
+			}
+		}
+		sort.Strings(orphans)
+		for _, key := range orphans {
+			rel := filepath.ToSlash(filepath.Join("tasks", privateDirName, privateNotesDir, key+".notes"))
+			report.Findings = append(report.Findings, doctorFinding{
+				File: rel, Check: "private_notes_orphan", Severity: "info",
+				Detail: "private notes for a ticket that is no longer in this scope (deleted, or removed upstream); read them, then delete the file if they are no longer wanted",
+			})
+		}
+	}
+
+	// local numbers (pin #58): the index must never be tracked. A committed
+	// index conflicts on merge and gives one clone another clone's numbers.
+	if indexInUse(root) {
+		if _, gitErr := gitTopLevel(root); gitErr == nil {
+			rel := ".punchlist/" + localDirName + "/" + indexFileName
+			switch {
+			case gitTracked(root, rel):
+				report.Findings = append(report.Findings, doctorFinding{
+					File: rel, Check: "local_index_tracked", Severity: "error",
+					Detail: "the local number index is tracked by git; take it out with `git rm --cached " + rel + "` and run `pin keys local` to restore the ignore line",
+				})
+			case gitIgnoreRule(root, rel) == "":
+				report.Findings = append(report.Findings, doctorFinding{
+					File: ".gitignore", Check: "local_index_not_ignored", Severity: "error",
+					Detail: "the local number index is not ignored by git and will be committed; run `pin keys local` to restore the ignore line",
+				})
+			}
+		}
+	}
+
+	// a numbered file beside the key-named file of the same task
+	staleTwin := map[string]string{}
+	migratedByLegacy := map[int]checkedTask{}
+	for _, ct := range tasks {
+		if ct.tsk.LocalNumber && ct.tsk.LegacyID > 0 && ct.tsk.Key != "" {
+			migratedByLegacy[ct.tsk.LegacyID] = ct
+		}
+	}
+	for _, ct := range tasks {
+		if n := leadingTaskID(filepath.Base(ct.path)); n > 0 {
+			if twin, ok := migratedByLegacy[n]; ok && sameLegacyTask(ct.path, strings.ToLower(twin.tsk.Key)) {
+				staleTwin[ct.path] = twin.rel
+			}
+		}
+	}
+
+	// legacy numbers (pin #59): two migrated tasks that both claim one old
+	// number. One keeps it; the other is named so nobody trusts the number.
+	legacyClaims := map[int][]checkedTask{}
+	for _, ct := range tasks {
+		if ct.tsk.LocalNumber && ct.tsk.LegacyID > 0 {
+			legacyClaims[ct.tsk.LegacyID] = append(legacyClaims[ct.tsk.LegacyID], ct)
+		}
+	}
+	for n, group := range legacyClaims {
+		if len(group) < 2 {
+			continue
+		}
+		keeper, why := legacyKeeper(group)
+		for _, ct := range group {
+			if ct.path == keeper.path {
+				continue
+			}
+			here := fmt.Sprintf("in this checkout %d is %s", n, keeper.rel)
+			if ct.tsk.ID == n {
+				// the index seated the other one first and numbers never
+				// change, so this checkout disagrees with a fresh clone
+				here = fmt.Sprintf("this checkout already uses %d for this task, so the number means different tasks in different checkouts", n)
+			}
+			report.Findings = append(report.Findings, doctorFinding{
+				File: ct.rel, ID: ct.tsk.ID, Check: "duplicate_legacy_id", Severity: "warning",
+				Detail: fmt.Sprintf("legacy number %d is also claimed by %s, which keeps it (%s); %s. Refer to both by key (this one is %s). `pin renumber --collisions` drops the claim from this task",
+					n, keeper.rel, why, here, strings.ToLower(ct.tsk.Key)),
+			})
+		}
+	}
+
+	keysSeen := map[string]string{}
+	keysOn := keysEnabled(root)
+	// keys_since is the only date that means "minting began". The age of the
+	// oldest keyed task does not: an older task can be given a key later (a
+	// repair, the migration), and dating from it flagged every keyless task
+	// created in between.
+	keysBegan := keysBeganAt(root)
+
+	// one ticket in two places (privateTwins): reported once, on the shared
+	// copy, and not as a duplicate
+	privateCopy := map[string]string{}
+	leftoverRel := map[string]bool{}
+	relOf := map[string]string{}
+	for _, ct := range tasks {
+		relOf[ct.path] = ct.rel
+	}
+	for shared, private := range privateTwins(root) {
+		if rel, ok := relOf[private]; ok {
+			privateCopy[shared] = rel
+			leftoverRel[relOf[shared]] = true
+		}
+	}
+
 	for _, ct := range tasks {
 		t := ct.tsk
 		flag := func(check, severity, detail string, fixable bool) {
@@ -163,20 +332,113 @@ func runDoctor(fix bool) (*doctorReport, error) {
 				flag("id_mismatch", "error", fmt.Sprintf("filename id %d != frontmatter id %d", fnID, t.ID), false)
 			}
 		}
-		if prev, dup := idsSeen[t.ID]; dup {
+		if private, both := privateCopy[ct.path]; both {
+			// one ticket in two places, not two tickets (pin #72)
+			flag("shared_and_private", "warning", fmt.Sprintf("this ticket is also at %s: it was made private (most likely on another branch) and this branch still carries the shared copy. pin uses the private copy and leaves this one alone. To make it private on this branch too: `git rm` this file and commit. To keep it shared here: fold anything you need from the private copy into this file, then delete the private copy", private), false)
+		}
+		_, leftover := privateCopy[ct.path]
+		if leftover {
+			// its number and key are the private copy's: not a duplicate
+		} else if twin, isTwin := staleTwin[ct.path]; isTwin {
+			// not a second task: the old-name copy of one already migrated
+			flag("stale_numbered_copy", "error", fmt.Sprintf("this is the pre-migration copy of %s (the migration was partly undone, most likely by git); decide which copy is current and remove the other", twin), false)
+		} else if prev, dup := idsSeen[t.ID]; dup {
 			flag("duplicate_id", "error", fmt.Sprintf("id %d also used by %s (repair: pin renumber --collisions)", t.ID, prev), false)
 		} else {
 			idsSeen[t.ID] = ct.rel
+		}
+		if t.LocalNumber && t.LegacyID > 0 && t.ID > 0 && t.ID != t.LegacyID {
+			flag("legacy_number_moved", "info", fmt.Sprintf("this task was number %d before the migration and is number %d in this checkout; an old reference to %d means this task, so find it by key (%s)", t.LegacyID, t.ID, t.LegacyID, strings.ToLower(t.Key)), false)
+		}
+
+		if head := strings.ToLower(strings.SplitN(filepath.Base(ct.path), "-", 2)[0]); leadingTaskID(filepath.Base(ct.path)) == 0 && isKeyShaped(head) && len(head) >= keyLength && t.Key != "" && head != strings.ToLower(t.Key) {
+			flag("key_mismatch", "error", fmt.Sprintf("file name says key %s but the frontmatter says %s; the frontmatter key is the task's identity, so rename the file or restore the key", head, strings.ToLower(t.Key)), false)
+		}
+		switch {
+		case t.Key != "":
+			key := strings.ToLower(t.Key)
+			if len(key) < keyLength || !isKeyShaped(key) {
+				flag("invalid_key", "warning", fmt.Sprintf("key %q is not %d or more base32 characters starting with a letter", t.Key, keyLength), false)
+			}
+			if leftover {
+				// counted once, under the private copy
+			} else if prev, dup := keysSeen[key]; dup {
+				flag("duplicate_key", "error", fmt.Sprintf("key %s also used by %s; the task that arrived later must take a new key", key, prev), false)
+			} else {
+				keysSeen[key] = ct.rel
+			}
+		case keysOn && !keysBegan.IsZero() && t.CreatedAt.After(keysBegan):
+			flag("key_missing", "warning", "no key, though this scope was already minting keys when the task was created; a pin older than 1.4.0 is creating tasks here or stripping keys on rewrite (`pin keys --apply` gives it its key back)", false)
+		}
+
+		if triageBypassed(root, collab, t, triageWas) {
+			by := creatorOf(t)
+			if by == "" {
+				by = "someone not named in its log"
+			}
+			flag("triage_bypassed", "warning", fmt.Sprintf("this scope triages new tickets, and this one (made by %s, now %s) was not put into the backlog by a maintainer (%s). Look at it, then `pin triage accept ID` as a maintainer, or decline it with `pin notdo ID`", by, t.State, strings.Join(collab.Maintainers, ", ")), false)
+		}
+		// in a scope that shares, a from: may name a ticket private to
+		// another clone, which is not a fault; elsewhere it is a loose end
+		if t.From != "" && !sharing && fromTask(allTasks, t.From) == nil {
+			flag("from_not_found", "info", fmt.Sprintf("from: %s names no ticket in this checkout (private in another clone, or removed)", t.From), false)
 		}
 
 		if _, known := catalog.Resolve(string(t.State)); !known {
 			flag("unknown_state", "warning", fmt.Sprintf("state %q not in config states or ls_state_order", t.State), false)
 		}
 
-		for _, dep := range t.DependsOn {
+		for _, dep := range t.DepNumbers {
+			if dep < 0 {
+				flag("dangling_dependency", "warning", fmt.Sprintf("depends_on_keys names a key with no task in this scope (%s)", strings.Join(t.DependsOnKeys, ", ")), false)
+				continue
+			}
 			if _, ok := allIDs[dep]; !ok {
 				flag("dangling_dependency", "warning", fmt.Sprintf("depends_on %d not found in scope", dep), false)
 			}
+			if sharing && privateIDs[dep] && !privateIDs[t.ID] {
+				flag("private_dependency", "error", fmt.Sprintf("shared ticket depends on private ticket %d, which other clones cannot see; share it or drop the dependency", dep), false)
+			}
+		}
+
+		// pin #66: a ticket in the tracked folder is one commit from leaving
+		if sharing && !isPrivatePath(root, ct.path) {
+			if raw, readErr := os.ReadFile(ct.path); readErr == nil {
+				if hits := unallowedHits(scanSecrets(string(raw)), t.ScanAllow); len(hits) > 0 {
+					flag("credential_in_shared_ticket", "error", describeHits(hits)+"; take it out and say where it lives (rotate it if the ticket was ever pushed), or record a false positive with `pin share ID --allow-flagged`", false)
+				}
+			}
+		}
+
+		// pin #60: what a structural merge left for a person
+		if hasConflictMarkers(t.Body) {
+			flag("merge_conflict_markers", "error", "the body holds git conflict markers: both sides of a merge rewrote the same lines of a section. Edit that section, or run `pin resolve` if the merge is still open", false)
+		}
+		doneClash, claimClash := openClashes(t.Body)
+		if doneClash != "" {
+			flag("merge_state_clash", "warning", fmt.Sprintf("a merge settled two different states and one was DONE (%s); the state is now %s. Look, then acknowledge with `pin resolve --confirm ID`", doneClash, t.State), false)
+		}
+		if claimClash != "" {
+			who := t.Assignee
+			if who == "" {
+				who = "nobody"
+			}
+			flag("merge_claim_clash", "warning", fmt.Sprintf("a merge found two claims on this ticket (%s); it is now assigned to %s. Sort out who is on it, then acknowledge with `pin resolve --confirm ID`", claimClash, who), false)
+		}
+		if said, ok := assigneeByLog(t.Body); ok && !said[t.Assignee] {
+			var names []string
+			for n := range said {
+				if n == "" {
+					n = "nobody"
+				}
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			now := t.Assignee
+			if now == "" {
+				now = "empty"
+			}
+			flag("assignee_mismatch", "warning", fmt.Sprintf("the log says this ticket was last assigned to %s, but the assignee field is %s. A pin older than 1.4.0 drops the field when it rewrites a ticket, and an edit by hand leaves no log line. Set it with `pin assign ID WHO`, which records the change", strings.Join(names, " or "), now), false)
 		}
 
 		if t.CreatedAt.IsZero() {
@@ -208,7 +470,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		if h1 := firstH1(t.Body); h1 != "" && t.Title != "" {
 			titleNorm := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(t.Title), "..."), "…")
 			if !strings.HasPrefix(h1, titleNorm) && !strings.HasPrefix(titleNorm, h1) {
-				flag("title_divergence", "warning", fmt.Sprintf("H1 %q != frontmatter title %q", truncateWithEllipsis(h1, 50), truncateWithEllipsis(t.Title, 50)), false)
+				flag("title_divergence", "warning", fmt.Sprintf("H1 %q != frontmatter title %q", truncateWithEllipsis(redactSecrets(h1), 50), truncateWithEllipsis(redactSecrets(t.Title), 50)), false)
 			}
 		}
 
@@ -219,7 +481,7 @@ func runDoctor(fix bool) (*doctorReport, error) {
 					continue
 				}
 				if !strings.HasPrefix(trimmed, "- ") {
-					flag("log_noise", "warning", fmt.Sprintf("non-entry line in Log: %q", truncateWithEllipsis(trimmed, 60)), false)
+					flag("log_noise", "warning", fmt.Sprintf("non-entry line in Log: %q", truncateWithEllipsis(redactSecrets(trimmed), 60)), false)
 					break
 				}
 			}
@@ -234,7 +496,9 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		}
 	}
 
-	if cfg.NextID <= maxID {
+	// with local numbers the counter in config.yaml is retired: numbers come
+	// from each checkout's index, so there is nothing to drift
+	if !localNumbersOn(root) && cfg.NextID <= maxID {
 		report.Findings = append(report.Findings, doctorFinding{
 			File: ".punchlist/config.yaml", Check: "next_id_drift", Severity: "error",
 			Detail: fmt.Sprintf("next_id %d <= max task id %d — future id collision", cfg.NextID, maxID),
@@ -246,6 +510,9 @@ func runDoctor(fix bool) (*doctorReport, error) {
 			for i, f := range report.Findings {
 				if !f.Fixable || (f.Check != "duplicate_section" && f.Check != "loose_list") {
 					continue
+				}
+				if leftoverRel[f.File] {
+					continue // the tracked copy of a ticket that is private here is left as git has it
 				}
 				heading := "## Log"
 				if strings.Contains(f.Detail, "## Notes") {
@@ -443,9 +710,121 @@ func printDoctorReport(report *doctorReport, fixed bool) {
 		} else if f.Fixable && !fixed {
 			status = "  [fixable]"
 		}
-		fmt.Printf("  %-9s %s  %s: %s%s\n", f.Severity, f.File, f.Check, f.Detail, status)
+		fmt.Printf("  %-9s %s  %s: %s%s\n", f.Severity, stripControl(f.File), f.Check, stripControl(f.Detail), status)
 	}
 	if len(report.Findings) == 0 {
 		fmt.Println("  all clean")
 	}
+}
+
+// legacyKeeper decides which of several tasks claiming one legacy number
+// keeps it: the oldest, and between two of one age the lower key. The rule
+// reads only what is in the files, so every checkout names the same keeper
+// at every moment. (Which claimant is "on the default branch" was tried and
+// dropped: it changes when a merge is pushed and fetched.)
+func legacyKeeper(group []checkedTask) (checkedTask, string) {
+	sorted := append([]checkedTask(nil), group...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if !sorted[i].tsk.CreatedAt.Equal(sorted[j].tsk.CreatedAt) {
+			return sorted[i].tsk.CreatedAt.Before(sorted[j].tsk.CreatedAt)
+		}
+		return strings.ToLower(sorted[i].tsk.Key) < strings.ToLower(sorted[j].tsk.Key)
+	})
+	return sorted[0], "it is the older task"
+}
+
+// checkedTask is one task file as doctor read it.
+type checkedTask struct {
+	path string
+	rel  string
+	tsk  *task.Task
+}
+
+// legacyClaimGroups finds every legacy number claimed by more than one
+// migrated task in the scope, each group with its keeper first.
+func legacyClaimGroups(root string) [][]checkedTask {
+	claims := map[int][]checkedTask{}
+	for _, f := range listTaskFiles(root) {
+		t, err := loadTask(f)
+		if err != nil || !t.LocalNumber || t.LegacyID <= 0 {
+			continue
+		}
+		rel, relErr := filepath.Rel(root, f)
+		if relErr != nil {
+			rel = f
+		}
+		claims[t.LegacyID] = append(claims[t.LegacyID], checkedTask{path: f, rel: rel, tsk: t})
+	}
+	nums := make([]int, 0, len(claims))
+	for n, g := range claims {
+		if len(g) > 1 {
+			nums = append(nums, n)
+		}
+	}
+	sort.Ints(nums)
+	var groups [][]checkedTask
+	for _, n := range nums {
+		keeper, _ := legacyKeeper(claims[n])
+		group := []checkedTask{keeper}
+		for _, ct := range claims[n] {
+			if ct.path != keeper.path {
+				group = append(group, ct)
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+var (
+	logAssigned = regexp.MustCompile(`: Assigned to (\S+)`)
+	logCleared  = regexp.MustCompile(`: Assignee cleared`)
+)
+
+// assigneeByLog reads who the log says holds the ticket: the target of its
+// last assignment line. Lines that share that line's timestamp count too
+// (two claims merged in the same second can stand in either order), so the
+// answer is a set; "" in it means the ticket was unassigned. ok is false
+// when the log never mentions an assignment. The last line is the last in
+// the file, not the one with the newest stamp: a clock that ran ahead on one
+// machine must not make an old claim look current.
+func assigneeByLog(body string) (who map[string]bool, ok bool) {
+	type assignment struct {
+		name string
+		at   time.Time
+	}
+	var all []assignment
+	for _, s := range splitBody(body) {
+		if s.heading != "## Log" {
+			continue
+		}
+		_, entries := splitEntries(s.text, false)
+		for _, e := range entries {
+			line := strings.SplitN(e.text, "\n", 2)[0]
+			if m := mergeClashLine.FindStringSubmatch(line); m != nil && m[1] == "assignee" {
+				name := m[3]
+				if name == "none" {
+					name = ""
+				}
+				all = append(all, assignment{name, e.at})
+			} else if strings.Contains(line, ": Merge: ") || strings.Contains(line, ": "+mergeConfirmNote) {
+				continue
+			} else if m := logAssigned.FindStringSubmatch(line); m != nil {
+				all = append(all, assignment{m[1], e.at})
+			} else if logCleared.MatchString(line) {
+				all = append(all, assignment{"", e.at})
+			}
+		}
+	}
+	if len(all) == 0 {
+		return nil, false
+	}
+	last := all[len(all)-1]
+	who = map[string]bool{}
+	for _, a := range all {
+		if a.at.Equal(last.at) {
+			who[a.name] = true
+		}
+	}
+	return who, true
 }

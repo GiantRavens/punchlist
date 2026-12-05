@@ -8,6 +8,7 @@ import (
 	"punchlist/config"
 	"punchlist/task"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -30,6 +31,11 @@ type renumberMove struct {
 	oldID   int
 	newID   int
 	reason  string
+	// convert is set where numbers are local: the file has no business
+	// holding a shared number any more, so instead of a new shared number it
+	// gets a key-named file and a local number
+	convert bool
+	key     string
 }
 
 func newRenumberCmd() *cobra.Command {
@@ -60,14 +66,51 @@ func newRenumberCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
+				// two migrated tasks claiming one legacy number (pin #59): the
+				// keeper stays as it is and the others give the claim up, so
+				// every checkout that numbers them from here on agrees
+				var claims [][]checkedTask
+				if collisions {
+					claims = legacyClaimGroups(root)
+				}
+				for _, group := range claims {
+					keeper := group[0]
+					for _, ct := range group[1:] {
+						verb := "Dropped"
+						if dryRun {
+							verb = "Would drop"
+						}
+						fmt.Printf("%s the claim on legacy number %d from %s (%s keeps it)\n", verb, keeper.tsk.LegacyID, ct.rel, keeper.rel)
+						if dryRun {
+							continue
+						}
+						t, err := task.Parse(ct.path)
+						if err != nil {
+							return err
+						}
+						addLog(t, fmt.Sprintf("legacy number %d given up: %s also claimed it and keeps it", t.LegacyID, filepath.Base(keeper.path)))
+						t.LegacyID = 0
+						if err := t.Write(ct.path); err != nil {
+							return err
+						}
+					}
+				}
 				if len(moves) == 0 {
-					fmt.Println("No duplicate ids.")
+					if len(claims) == 0 {
+						fmt.Println("No duplicate ids.")
+					}
 					return nil
 				}
 				for _, m := range moves {
 					verb := "Renumbered"
 					if dryRun {
 						verb = "Would renumber"
+					}
+					if m.convert {
+						verb = "Converted to a key-named task"
+						if dryRun {
+							verb = "Would convert to a key-named task"
+						}
 					}
 					fmt.Printf("%s %d -> %d: %s (%s)\n", verb, m.oldID, m.newID, filepath.Base(m.oldPath), m.reason)
 					if dryRun {
@@ -107,16 +150,43 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 		path   string
 		reason string
 	}
+	// Where numbers are local, a numbered file is repaired by giving it a
+	// key, not another shared number: a shared number picked from this
+	// checkout's view would collide somewhere else.
+	root := filepath.Dir(tasksPath)
+	local := indexInUse(root)
+	if local {
+		next = nextLocalNumber(root)
+	}
 	var victims []victim
 	if collisions {
 		groups, err := duplicateIDGroups(tasksPath)
 		if err != nil {
 			return nil, err
 		}
+		claimed := map[string]bool{}
 		for _, g := range groups {
 			keeper := filepath.Base(g[0].Path)
 			for _, t := range g[1:] {
 				victims = append(victims, victim{t.Path, "id collision; " + keeper + " keeps it"})
+				claimed[t.Path] = true
+			}
+		}
+		if local {
+			// a numbered file whose number this checkout already gave to a
+			// key-named task (it arrived from a branch older than the switch)
+			ix := scopeIndex(root)
+			for _, f := range listTaskFiles(root) {
+				n := leadingTaskID(filepath.Base(f))
+				if n == 0 || claimed[f] {
+					continue
+				}
+				if key, taken := ix.byNum[n]; taken {
+					if sameLegacyTask(f, key) {
+						continue // the same task, mid-migration or put back by git: `pin keys --apply` finishes it
+					}
+					victims = append(victims, victim{f, fmt.Sprintf("its shared number %d is this checkout's number for %s", n, key)})
+				}
 			}
 		}
 	} else {
@@ -129,9 +199,33 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 
 	moves := make([]renumberMove, 0, len(victims))
 	for _, v := range victims {
-		t, err := task.Parse(v.path)
+		t, err := loadTask(v.path)
 		if err != nil {
 			return nil, fmt.Errorf("cannot parse %s: %w", v.path, err)
+		}
+		// a task named by key has no shared number to change: its number is
+		// this checkout's own, and renaming the file to NNN-slug.md would
+		// write that local number into a shared file
+		if t.LocalNumber || !numberedName(filepath.Base(v.path)) {
+			return nil, fmt.Errorf("%s is named by key and numbered locally; it has no shared number to change", filepath.Base(v.path))
+		}
+		if local {
+			key := strings.ToLower(t.Key)
+			if key != "" && !validKey(key) {
+				return nil, fmt.Errorf("%s holds a key (%q) that is not one pin writes, and the file would be named by it; repair the key first", v.path, t.Key)
+			}
+			if key == "" {
+				if key, err = mintKey(tasksPath); err != nil {
+					return nil, err
+				}
+			}
+			keyPath := filepath.Join(filepath.Dir(v.path), fmt.Sprintf("%s-%s.md", key, compactSuffix(filepath.Base(v.path), t.Title)))
+			if _, err := os.Stat(keyPath); err == nil {
+				return nil, fmt.Errorf("refusing to overwrite %s", keyPath)
+			}
+			moves = append(moves, renumberMove{oldPath: v.path, newPath: keyPath, oldID: leadingTaskID(filepath.Base(v.path)), newID: next, reason: v.reason, convert: true, key: key})
+			next++
+			continue
 		}
 		newPath := compactTargetPath(filepath.Dir(v.path), t, compactSuffix(filepath.Base(v.path), t.Title), next, idWidth)
 		if _, err := os.Stat(newPath); err == nil {
@@ -147,7 +241,10 @@ func planRenumber(args []string, collisions bool) ([]renumberMove, error) {
 // leaves a filename/frontmatter mismatch that `pin doctor` reports as id_mismatch, never a silent
 // second copy.
 func applyRenumber(m renumberMove) error {
-	t, err := task.Parse(m.oldPath)
+	if m.convert {
+		return applyConvert(m)
+	}
+	t, err := loadTask(m.oldPath)
 	if err != nil {
 		return err
 	}
@@ -188,7 +285,7 @@ func duplicateIDGroups(tasksPath string) ([][]*task.Task, error) {
 		if id == 0 {
 			return nil
 		}
-		t, perr := task.Parse(path)
+		t, perr := loadTask(path)
 		if perr != nil {
 			return fmt.Errorf("cannot parse %s: %w", path, perr)
 		}
@@ -243,4 +340,90 @@ func resolveTaskFileArg(arg string, tasksPath string) (string, error) {
 		return "", fmt.Errorf("%s is not a task file", arg)
 	}
 	return abs, nil
+}
+
+// applyConvert turns a numbered file into a key-named one where numbers are
+// local. Rename first, then rewrite, then record the number: an interruption
+// leaves a key-named file that the next command numbers by itself.
+//
+// Other tasks that depended on the old shared number are repointed to the
+// key, but only when that number named exactly one file. If two files held
+// it, which one a dependency meant cannot be known, and it is left alone for
+// `pin doctor` to report.
+func applyConvert(m renumberMove) error {
+	root, err := punchlistRoot()
+	if err != nil {
+		return err
+	}
+	holders := 0
+	for _, f := range listTaskFiles(root) {
+		if leadingTaskID(filepath.Base(f)) == m.oldID {
+			holders++
+		}
+	}
+	t, err := task.Parse(m.oldPath) // as written: no local view mixed in
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(m.oldPath, m.newPath); err != nil {
+		return fmt.Errorf("failed to move %s: %w", m.oldPath, err)
+	}
+	t.Key = m.key
+	t.ID = m.newID
+	t.LocalNumber = true
+	t.Path = m.newPath
+	addLog(t, fmt.Sprintf("converted from shared number %d to key %s (%s)", m.oldID, m.key, m.reason))
+	if err := t.Write(m.newPath); err != nil {
+		return fmt.Errorf("moved to %s but failed to rewrite it: %w", m.newPath, err)
+	}
+	if err := recordLocalNumber(root, m.newID, m.key); err != nil {
+		return err
+	}
+	resetKeyScanCache()
+	if holders != 1 {
+		return nil
+	}
+	for _, f := range listTaskFiles(root) {
+		dep, err := task.Parse(f)
+		if err != nil {
+			continue
+		}
+		kept := dep.DependsOn[:0:0]
+		hit := false
+		for _, n := range dep.DependsOn {
+			if n == m.oldID {
+				hit = true
+				continue
+			}
+			kept = append(kept, n)
+		}
+		fromHit := dep.From == strconv.Itoa(m.oldID)
+		if fromHit {
+			dep.From = m.key
+			addLog(dep, fmt.Sprintf("from: shared number %d repointed to key %s", m.oldID, m.key))
+		}
+		if !hit && !fromHit {
+			continue
+		}
+		if !hit {
+			if err := dep.Write(f); err != nil {
+				return fmt.Errorf("converted %s but could not repoint %s: %w", m.newPath, f, err)
+			}
+			continue
+		}
+		dep.DependsOn = kept
+		dep.DependsOnKeys = append(dep.DependsOnKeys, m.key)
+		addLog(dep, fmt.Sprintf("dependency on shared number %d repointed to key %s", m.oldID, m.key))
+		if err := dep.Write(f); err != nil {
+			return fmt.Errorf("converted %s but could not repoint %s: %w", m.newPath, f, err)
+		}
+	}
+	return nil
+}
+
+// numberedName reports a file named NNN-slug.md, 000 included (leadingTaskID
+// cannot tell a name numbered zero from one with no number).
+func numberedName(name string) bool {
+	head := strings.SplitN(strings.TrimSuffix(name, ".md"), "-", 2)[0]
+	return head != "" && strings.Trim(head, "0123456789") == ""
 }

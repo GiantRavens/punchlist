@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"punchlist/task"
 	"strconv"
@@ -46,6 +47,9 @@ func findTaskFile(id int) (string, error) {
 		return "", err
 	}
 
+	// a local number (a task named by key) is found through the index
+	localPath, isLocal, localErr := fileForLocalNumber(filepath.Dir(tasksPath), id)
+
 	var matches []string
 	err = filepath.WalkDir(tasksPath, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -66,12 +70,44 @@ func findTaskFile(id int) (string, error) {
 		return "", err
 	}
 
+	if isLocal {
+		// A numbered file that holds the very key this number is indexed to
+		// is the same task, part way through its migration to a key name
+		// (pin #59): the index is seeded before the files are renamed. So is
+		// one with no key whose number and creation time derive that key: a
+		// migrated task put back to its old form by git.
+		indexed := scopeIndex(filepath.Dir(tasksPath)).byNum[id]
+		others := matches[:0:0]
+		for _, m := range matches {
+			if sameLegacyTask(m, indexed) {
+				if localErr != nil || localPath == "" {
+					localPath, localErr = m, nil
+				}
+				continue
+			}
+			others = append(others, m)
+		}
+		matches = others
+		if len(matches) > 0 {
+			// A numbered file arrived (from a branch older than this scope's
+			// switch to local numbers) holding a number this checkout had
+			// already given out. Neither is guessed.
+			return "", fmt.Errorf("task ID %d is ambiguous: it is this checkout's number for a key-named task and also the shared number of %s; repair with `pin renumber --collisions`, which gives the numbered file a key", id, strings.Join(matches, ", "))
+		}
+		return localPath, localErr
+	}
+
 	switch len(matches) {
 	case 0:
 		return "", fmt.Errorf("task with ID %d not found", id)
 	case 1:
 		return matches[0], nil
 	default:
+		if root, err := punchlistRoot(); err == nil {
+			if private, ok := privateTwin(root, matches); ok {
+				return private, nil
+			}
+		}
 		// nothing enforces id uniqueness across subfolders; refuse to guess
 		return "", fmt.Errorf("task ID %d is ambiguous (%d files): %s; repair with `pin renumber --collisions`", id, len(matches), strings.Join(matches, ", "))
 	}
@@ -196,6 +232,7 @@ func shouldCreateStateFromArgs(args []string) bool {
 
 	hasValidID := false
 	hasNonID := false
+	sawKeyPrefix := false
 	for _, arg := range args {
 		token := strings.TrimSpace(arg)
 		if token == "" {
@@ -208,7 +245,18 @@ func shouldCreateStateFromArgs(args []string) bool {
 		if isPotentialIDToken(token) {
 			return false
 		}
+		if isKeyPrefixHit(token) {
+			sawKeyPrefix = true
+			continue
+		}
 		hasNonID = true
+	}
+
+	// Words that are all key prefixes read as a mistyped reference, so refuse
+	// (the caller reports which key was meant) instead of minting a task with
+	// that title. Beside a plain word, a prefix-shaped word is just a word.
+	if sawKeyPrefix && !hasNonID {
+		return false
 	}
 
 	return hasNonID && !hasValidID
@@ -228,7 +276,8 @@ func isValidIDToken(token string) bool {
 	if strings.Contains(token, "-") {
 		return false
 	}
-	return isAllDigits(token)
+	// a number, or the full key of a task that exists in this scope
+	return isAllDigits(token) || isExactKey(token)
 }
 
 func isPotentialIDToken(token string) bool {
@@ -320,6 +369,39 @@ func newDeferCmd() *cobra.Command {
 				if shouldCreateStateFromArgs(args) {
 					if err := createTaskFromArgs(append([]string{string(target)}, args...)); err != nil {
 						failf("Failed to create deferred task: %v\n", err)
+					}
+					return
+				}
+				failf("Invalid task IDs: %v\n", err)
+				return
+			}
+			updateTaskState(ids, target)
+		},
+	}
+}
+
+// create the propose command: a ticket for someone else to accept (pin #63).
+func newProposeCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "propose [id]",
+		Aliases:            []string{"PROPOSE", "proposed", "PROPOSED"},
+		Short:              "Propose a task (PROPOSED: not in the ready list until someone accepts it)",
+		Args:               cobra.MinimumNArgs(1),
+		DisableFlagParsing: true,
+		Run: func(cmd *cobra.Command, args []string) {
+			if handleHelpFlag(cmd, args) {
+				return
+			}
+			target, err := resolveConfiguredState(string(task.StateProposed))
+			if err != nil {
+				failf("%v\n", err)
+				return
+			}
+			ids, err := parseTaskIDs(args)
+			if err != nil {
+				if shouldCreateStateFromArgs(args) {
+					if err := createTaskFromArgs(append([]string{string(target)}, args...)); err != nil {
+						failf("Failed to create proposed task: %v\n", err)
 					}
 					return
 				}
@@ -430,15 +512,25 @@ func updateTaskStateSingle(id int, newState task.State) error {
 		return err
 	}
 
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		return err
 	}
 
 	oldState := t.State
+	if was := stateRoleOf(oldState); (was == "PROPOSED" || was == "NOTDO") && openState(newState) {
+		if root, rootErr := punchlistRoot(); rootErr == nil && triageHolds(root) {
+			fmt.Fprintf(os.Stderr, "Note: task %d was "+was+" and you are not one of this scope's maintainers. Accepting is advisory, like a claim: it is logged under your name, and `pin doctor` lists the ticket until a maintainer accepts it.\n", id)
+		}
+	}
 	if oldState != newState {
 		changeState(t, newState)
 		addLog(t, fmt.Sprintf("State changed from %s to %s", oldState, newState))
+	}
+	if newState == task.StateBegun {
+		if was := claimTask(t); was != "" {
+			fmt.Fprint(os.Stderr, stripControl(fmt.Sprintf("Note: task %d was assigned to %s and is now assigned to %s. A claim is advisory: check with them.\n", id, was, t.Assignee)))
+		}
 	}
 
 	if err := t.Write(taskPath); err != nil {

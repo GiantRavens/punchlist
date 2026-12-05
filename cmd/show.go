@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
-	"punchlist/task"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ func newShowCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			// parse id and load task
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -34,7 +33,7 @@ func newShowCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -51,22 +50,47 @@ func newShowCmd() *cobra.Command {
 
 			// print task details
 			fmt.Printf("ID: %d\n", t.ID)
-			fmt.Printf("Title: %s\n", t.Title)
-			fmt.Printf("State: %s\n", t.State)
+			if t.Key != "" {
+				fmt.Printf("Key: %s\n", t.Key)
+				if t.LegacyID > 0 {
+					fmt.Printf("Legacy number: %d\n", t.LegacyID)
+				}
+			}
+			if t.Assignee != "" {
+				fmt.Printf("Assignee: %s\n", stripControl(t.Assignee))
+			}
+			if vis := scopeVisibility(); vis != nil {
+				fmt.Printf("Visibility: %s\n", vis(t.Path))
+			}
+			fmt.Printf("Title: %s\n", stripControl(t.Title))
+			fmt.Printf("State: %s\n", stripControl(string(t.State)))
 			fmt.Printf("Priority: %d\n", t.Priority)
 			fmt.Printf("Due: %s\n", formatOptionalTime(t.Due))
-			fmt.Printf("Tags: %s\n", formatList(t.Tags))
+			fmt.Printf("Tags: %s\n", stripControl(formatList(t.Tags)))
 			fmt.Printf("Created: %s\n", t.CreatedAt.Format(time.RFC3339))
 			fmt.Printf("Updated: %s\n", t.UpdatedAt.Format(time.RFC3339))
 			fmt.Printf("Started: %s\n", formatOptionalTime(t.StartedAt))
 			fmt.Printf("Completed: %s\n", formatOptionalTime(t.CompletedAt))
-			fmt.Printf("External refs: %s\n", formatList(t.ExternalRefs))
-			if len(t.DependsOn) > 0 {
-				depStrs := make([]string, len(t.DependsOn))
-				for i, d := range t.DependsOn {
+			fmt.Printf("External refs: %s\n", stripControl(formatList(t.ExternalRefs)))
+			if len(t.DepNumbers) > 0 {
+				depStrs := make([]string, len(t.DepNumbers))
+				for i, d := range t.DepNumbers {
 					depStrs[i] = strconv.Itoa(d)
 				}
 				fmt.Printf("Depends on: %s\n", strings.Join(depStrs, ", "))
+			}
+			if root, rootErr := punchlistRoot(); rootErr == nil {
+				tickets := scopeTickets(root)
+				if t.From != "" {
+					fmt.Printf("From: %s\n", stripControl(describeFrom(tickets, t.From)))
+				}
+				if spawned := spawnedBy(tickets, t); len(spawned) > 0 {
+					refs := make([]string, len(spawned))
+					for i, s := range spawned {
+						refs[i] = strconv.Itoa(s.ID)
+					}
+					fmt.Printf("Spawned: %s\n", strings.Join(refs, ", "))
+				}
 			}
 			if len(t.Meta) > 0 {
 				fmt.Printf("Meta:\n")
@@ -77,7 +101,17 @@ func newShowCmd() *cobra.Command {
 			fmt.Printf("Path: %s\n", filepath.Clean(taskPath))
 
 			if t.Body != "" {
-				fmt.Printf("\n-------\n%s\n", t.Body)
+				fmt.Printf("\n-------\n%s\n", stripControl(t.Body))
+			}
+			if vis := scopeVisibility(); vis != nil {
+				if root, err := punchlistRoot(); err == nil {
+					if notes := readPrivateNotes(root, t.Key); len(notes) > 0 {
+						fmt.Printf("\n-------\nPrivate notes (kept on this machine, never shared)\n\n")
+						for _, n := range notes {
+							fmt.Printf("- %s\n", stripControl(n))
+						}
+					}
+				}
 			}
 		},
 	}

@@ -116,8 +116,8 @@ func newSearchCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") {
-					t, err := task.Parse(path)
+				if !d.IsDir() && strings.HasSuffix(d.Name(), ".md") && !shadowedByPrivate(tasksPath, path) {
+					t, err := loadTask(path)
 					if err != nil {
 						fmt.Fprintf(os.Stderr, "Error parsing task file %s: %v\n", path, err)
 						return nil // continue walking
@@ -222,7 +222,7 @@ func newSearchCmd() *cobra.Command {
 				if len(t.Tags) > 0 {
 					lineParts = append(lineParts, fmt.Sprintf("{%s}", strings.Join(t.Tags, ",")))
 				}
-				fmt.Printf("%s\n", strings.Join(lineParts, " "))
+				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
 		},

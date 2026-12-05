@@ -2,8 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"punchlist/task"
-	"strconv"
 	"strings"
 	"time"
 
@@ -113,7 +111,7 @@ func newApproachCmd() *cobra.Command {
 }
 
 func runSection(args []string, appendMode bool) {
-	id, err := strconv.Atoi(args[0])
+	id, err := resolveTaskRef(args[0])
 	if err != nil {
 		failf("Invalid task ID: %v\n", err)
 		return
@@ -142,7 +140,7 @@ func runSection(args []string, appendMode bool) {
 		return
 	}
 
-	t, err := task.Parse(taskPath)
+	t, err := loadTask(taskPath)
 	if err != nil {
 		failf("Error parsing task: %v\n", err)
 		return
@@ -154,7 +152,7 @@ func runSection(args []string, appendMode bool) {
 		return
 	}
 	t.UpdatedAt = time.Now()
-	if err := t.Write(taskPath); err != nil {
+	if err := writeTaskChecked(t, taskPath); err != nil {
 		failf("Error updating task: %v\n", err)
 		return
 	}

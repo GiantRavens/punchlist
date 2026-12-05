@@ -28,7 +28,9 @@ import (
 // createFlagsHelp is shown by `pin todo --help` (state commands disable
 // cobra's flag parsing, so cobra cannot list these itself).
 const createFlagsHelp = `Creating a task:
-  pin todo "title" [pri:N] [tags:{a,b}] [by:DATE] [depends:1,2]
+  pin todo "title" [pri:N] [tags:{a,b}] [by:DATE] [depends:1,2] [from:ID]
+
+  from:ID records the ticket being worked when this one was found.
 
 Tickets (all optional; a plain title stays a one-line todo):
   --ticket               seed ## Problem, ## Approach and ## Acceptance
@@ -37,6 +39,10 @@ Tickets (all optional; a plain title stays a one-line todo):
   --acceptance TEXT      add a criterion; repeat for more (implies --ticket)
   --body-file PATH|-     body as markdown from a file or stdin: prose, then
                          ## Problem, ## Approach, ## Acceptance (list items)
+
+Sharing scopes (after pin share --init):
+  --private              born in tasks/private, which git ignores
+  --shared               born in tasks/, which travels with the repo
 
 Example:
   pin todo --ticket "Fix the sweep" pri:1 --problem "..." --approach "..." \
@@ -51,6 +57,8 @@ type createFlags struct {
 	approach   string
 	acceptance []string
 	bodyFile   string
+	private    bool   // --private: born in tasks/private (pin #57)
+	shared     bool   // --shared: born in tasks/, whatever the scope's default
 	bodyText   string // contents of bodyFile, read before the write lock is taken
 }
 
@@ -127,6 +135,14 @@ func parseCreateFlags(args []string) ([]string, createFlags, error) {
 		a := args[i]
 		if a == "--ticket" {
 			f.ticket = true
+			continue
+		}
+		if a == "--private" {
+			f.private = true
+			continue
+		}
+		if a == "--shared" {
+			f.shared = true
 			continue
 		}
 		name, val, hasEq := strings.Cut(a, "=")
@@ -290,7 +306,10 @@ func checkSectionProse(heading, text string) error {
 // list items of its own into the task.
 func checkCriterion(text string) error {
 	if strings.ContainsAny(text, "\r\n") {
-		return fmt.Errorf("an acceptance criterion must be one line; got %q", text)
+		// quoted after masking: %q writes a line break as \n, which would
+		// glue a credential on the second line to an "n" and hide it from
+		// the masking failf does
+		return fmt.Errorf("an acceptance criterion must be one line; got %q", redactSecrets(text))
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"punchlist/task"
 	"regexp"
 	"strconv"
 	"strings"
@@ -48,7 +47,7 @@ func newAcceptanceCmd() *cobra.Command {
 		Short:   "List acceptance criteria for a task",
 		Args:    cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -63,7 +62,7 @@ func newAcceptanceCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -100,7 +99,7 @@ func newAcceptanceSetCmd() *cobra.Command {
 		Short: "Replace an acceptance criterion's text by index (keeps checked state)",
 		Args:  cobra.ExactArgs(3),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -125,7 +124,7 @@ func newAcceptanceSetCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -138,7 +137,7 @@ func newAcceptanceSetCmd() *cobra.Command {
 			}
 			t.Body = newBody
 			t.UpdatedAt = time.Now()
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
@@ -189,7 +188,7 @@ func newAcceptanceAddCmd() *cobra.Command {
 		Short: "Add an acceptance criterion to a task",
 		Args:  cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -213,7 +212,7 @@ func newAcceptanceAddCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -221,7 +220,7 @@ func newAcceptanceAddCmd() *cobra.Command {
 
 			t.Body = addAcceptanceItem(t.Body, text)
 			t.UpdatedAt = time.Now()
-			if err := t.Write(taskPath); err != nil {
+			if err := writeTaskChecked(t, taskPath); err != nil {
 				failf("Error updating task: %v\n", err)
 				return
 			}
@@ -240,7 +239,7 @@ func newAcceptanceRmCmd() *cobra.Command {
 		Short:   "Remove an acceptance criterion from a task by index",
 		Args:    cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -260,7 +259,7 @@ func newAcceptanceRmCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
@@ -279,7 +278,7 @@ func newAcceptanceRmCmd() *cobra.Command {
 				return
 			}
 
-			fmt.Printf("Removed acceptance criterion %d from task %d: %s\n", index, id, removedText)
+			fmt.Printf("Removed acceptance criterion %d from task %d: %s\n", index, id, redactSecrets(removedText))
 		},
 	}
 }
@@ -365,7 +364,7 @@ func newCheckCmd() *cobra.Command {
 		Short: "Toggle an acceptance criterion checkbox",
 		Args:  cobra.ExactArgs(2),
 		Run: func(cmd *cobra.Command, args []string) {
-			id, err := strconv.Atoi(args[0])
+			id, err := resolveTaskRef(args[0])
 			if err != nil {
 				failf("Invalid task ID: %v\n", err)
 				return
@@ -385,7 +384,7 @@ func newCheckCmd() *cobra.Command {
 				return
 			}
 
-			t, err := task.Parse(taskPath)
+			t, err := loadTask(taskPath)
 			if err != nil {
 				failf("Error parsing task: %v\n", err)
 				return
