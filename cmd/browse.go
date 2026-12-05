@@ -49,6 +49,7 @@ const (
 	modeNote
 	modeFilter
 	modeNew
+	modeReason // asking why a ticket is being closed as not to be done
 )
 
 type editorFinishedMsg struct {
@@ -56,6 +57,7 @@ type editorFinishedMsg struct {
 }
 
 type model struct {
+	pendingState  task.State   // the not-done state a reason is being asked for
 	tasks         []*task.Task // visible tasks (filtered view of allTasks)
 	allTasks      []*task.Task
 	filter        string
@@ -256,6 +258,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					}
 				}
 				if ok {
+					// a not-done close says why, as `pin notdo` does
+					if len(m.tasks) > 0 && stateRole(m.stateCatalog, task.State(stateName)) == "NOTDO" &&
+						stateRole(m.stateCatalog, m.tasks[m.cursor].State) != "NOTDO" && resolutionRequired() {
+						m.mode = modeReason
+						m.pendingState = task.State(stateName)
+						m.textinput.Placeholder = "why: ntbf, dupe, aged-out, behaves-correctly, cannot-reproduce, insufficient, third-party"
+						m.textinput.SetValue("")
+						m.textinput.Focus()
+						return m, textinput.Blink
+					}
 					return applyStateChange(m, task.State(stateName))
 				}
 			}
@@ -274,6 +286,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mode = modeBrowse
 				m.textinput.Blur()
 				return m, nil
+			case "esc":
+				m.mode = modeBrowse
+				m.textinput.Blur()
+				return m, nil
+			}
+		case modeReason:
+			switch msg.String() {
+			case "enter":
+				r, err := task.ParseResolution(m.textinput.Value())
+				if err == nil && task.ResolutionIsDone(r) {
+					err = fmt.Errorf("%q means the work was done; close it with the done key instead", r)
+				}
+				if err != nil {
+					m.err = err // stay here: the ticket is not closed without a reason
+					return m, nil
+				}
+				m.err = nil
+				m.mode = modeBrowse
+				m.textinput.Blur()
+				return applyClose(m, m.pendingState, r)
 			case "esc":
 				m.mode = modeBrowse
 				m.textinput.Blur()
@@ -486,6 +518,32 @@ func (m model) maxContentScroll() int {
 	}
 	_, _, maxScroll := scrollBrowseContent(mainContent, viewportHeight, 0)
 	return maxScroll
+}
+
+// applyClose closes the current ticket with a reason, in one write.
+func applyClose(m model, newState task.State, resolution string) (model, tea.Cmd) {
+	if len(m.tasks) == 0 {
+		return m, nil
+	}
+	if err := mutateBrowseTask(m.tasks[m.cursor], func(fresh *task.Task) {
+		previous := fresh.State
+		if previous != newState {
+			changeState(fresh, newState)
+			addLog(fresh, fmt.Sprintf("State changed from %s to %s", previous, newState))
+		}
+		fresh.Resolution = resolution
+		if resolution != "duplicate" {
+			fresh.DuplicateOf = ""
+		}
+		addLog(fresh, "Resolved as "+resolution)
+	}); err != nil {
+		m.err = err
+	}
+	if m.cursor < len(m.tasks)-1 {
+		m.cursor++
+		m.contentScroll = 0
+	}
+	return m, nil
 }
 
 func applyStateChange(m model, newState task.State) (model, tea.Cmd) {
@@ -735,6 +793,11 @@ func (m model) View() string {
 		help = "enter: apply filter  esc: cancel\n" + m.textinput.View()
 	case modeNew:
 		help = "enter: create task  esc: cancel\n" + m.textinput.View()
+	case modeReason:
+		help = "Why is it not being done?  enter: close it with that reason  esc: cancel\n" + m.textinput.View()
+		if m.err != nil {
+			help += "\n" + m.err.Error()
+		}
 	default: // modeBrowse
 		help = m.browseHelpText()
 	}

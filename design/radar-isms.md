@@ -142,6 +142,6 @@ them. `pin followup` in a scope without the state changes nothing and prints the
 ## Open questions
 
 1. Settled 2026-12-05: `pin notdo` needs a reason by default, and a scope's config can turn that off.
-   Still open: `pin browse` and a scope's custom closed states close without asking.
+   `pin browse` asks too. Still open: a scope's custom closed states close without asking.
 2. Settled in the build: the state is VERIFY; the commands are `fixed`, `verified` and `reopen`.
 3. Should P5 to P10 be retired in a later version, with `pin doctor` naming the pins that use them?
