@@ -44,6 +44,19 @@ func stateRole(catalog *config.StateCatalog, state task.State) string {
 	return ""
 }
 
+// isUnscreened says a ticket is waiting for work and has no priority. A
+// closed or deferred ticket is not unscreened: nobody needs to rank it.
+func isUnscreened(catalog *config.StateCatalog, t *task.Task) bool {
+	if t.Priority != 0 {
+		return false
+	}
+	switch stateRole(catalog, t.State) {
+	case "TODO", "BEGUN", "BLOCKED", "PROPOSED":
+		return true
+	}
+	return false
+}
+
 func compareState(catalog *config.StateCatalog, state task.State, filter string) bool {
 	if filter == "" {
 		return true

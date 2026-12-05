@@ -651,7 +651,7 @@ func browseSummaryLine(t *task.Task, idWidth, contentWidth, titleMaxLen int, cat
 
 	suffixParts := []string{}
 	if t.Priority > 0 {
-		suffixParts = append(suffixParts, fmt.Sprintf("pri:%d", t.Priority))
+		suffixParts = append(suffixParts, task.PriorityLabel(t.Priority))
 	}
 	if t.Due != nil {
 		suffixParts = append(suffixParts, fmt.Sprintf("due:%s", formatDueDate(t.Due)))

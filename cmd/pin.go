@@ -8,7 +8,6 @@ import (
 	"punchlist/config"
 	"punchlist/task"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -446,12 +445,9 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 
 		switch normKey {
 		case "pri":
-			priority, err := strconv.Atoi(value)
+			priority, err := task.ParsePriority(value)
 			if err != nil {
-				return opts, fmt.Errorf("invalid priority: %s", value)
-			}
-			if priority < 0 || priority > 10 {
-				return opts, fmt.Errorf("priority must be between 0 and 10, got %d", priority)
+				return opts, err
 			}
 			opts.priority = priority
 		case "due":

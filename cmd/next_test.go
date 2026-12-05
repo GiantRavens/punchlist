@@ -83,7 +83,7 @@ func TestRankNextOrder(t *testing.T) {
 	// review finding 6: the blocked dependent (10) is not waiting, so one
 	// ticket waits on 8, not two
 	f := factorsOf(nextCandidate{t: tickets[7], waiting: 1}, "alice@test", now)
-	if strings.Join(f, "; ") != "priority 3; 1 ticket waits on it" {
+	if strings.Join(f, "; ") != "P3, important; 1 ticket waits on it" {
 		t.Fatalf("factors: %v", f)
 	}
 	for _, c := range cands {
@@ -108,7 +108,7 @@ func TestNextPicksAndExplains(t *testing.T) {
 	if titleOf(r) != "write the parser" || r.Ready != 2 || r.Skipped.Waiting != 1 || r.Begun {
 		t.Fatalf("the docs wait on the parser, so the parser is next: %+v", r)
 	}
-	if !strings.Contains(r.Reason, "Priority 2") || !strings.Contains(r.Reason, "1 ticket waits on it") {
+	if !strings.Contains(r.Reason, "P2, expected") || !strings.Contains(r.Reason, "1 ticket waits on it") {
 		t.Fatalf("reason: %q", r.Reason)
 	}
 	if r.Task.Path == "" || r.Task.ID != 1 {

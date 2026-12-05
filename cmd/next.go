@@ -169,11 +169,7 @@ func factorsOf(c nextCandidate, me string, now time.Time) []string {
 			f = append(f, "due in "+spanWords(c.t.Due.Sub(now)))
 		}
 	}
-	if c.t.Priority > 0 {
-		f = append(f, "priority "+strconv.Itoa(c.t.Priority))
-	} else {
-		f = append(f, "no priority set")
-	}
+	f = append(f, task.PriorityWords(c.t.Priority))
 	if c.waiting > 0 {
 		f = append(f, plural(c.waiting, "ticket waits", "tickets wait")+" on it")
 	}
