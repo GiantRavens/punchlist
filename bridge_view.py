@@ -73,7 +73,7 @@ def _states(ctx: dict) -> list[str]:
             return states
     except OSError:
         pass
-    return ["TODO", "BEGUN", "FOLLOWUP", "DEFER", "NOTDO", "DONE"]
+    return ["TODO", "BEGUN", "BLOCKED", "DEFER", "NOTDO", "DONE"]
 
 
 # Sort vocabulary (0148 rule 5: the ratified words + labeled extras). Default NEWEST first

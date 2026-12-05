@@ -214,11 +214,12 @@ States are fully configurable. Default states from `pin init`:
 | `TODO` | todo | `t` |
 | `BEGUN` | begun, started, inprogress | `s` |
 | `BLOCKED` | blocked, block | `b` |
-| `FOLLOWUP` | followup, confirm | `f` |
 | `PROPOSED` | proposed, propose | `p` |
 | `DEFER` | defer | `z` |
 | `NOTDO` | notdo | `x` |
 | `DONE` | done, complete, completed | `d` |
+
+A scope can add its own states under `states:` in `.punchlist/config.yaml`. FOLLOWUP was a default until 1.4 and scopes made before then still list it; to add it to a new scope, run `pin followup --help` for the three lines.
 
 Existing projects whose `config.yaml` spells out `states:` keep their configured hotkeys. A configured hotkey that collides with a browse navigation key (e.g. the old default `l` for DEFER, now next-task) is shadowed — navigation wins and the hotkey is dropped from the browse help line. Update the `tui_hotkey:` entries in your config to adopt the new scheme.
 
@@ -254,7 +255,7 @@ pin browse todo
 | `tab` / `shift+tab` | jump to the head of the next / previous state group |
 | `gg` / `G` | first / last task |
 | `/` | filter tasks (title, state, tags, body); `esc` clears |
-| state hotkeys (`t`,`s`,`b`,`f`,`z`,`x`,`d`) | set state and advance — uppercase also works (`F` = followup) |
+| state hotkeys (`t`,`s`,`b`,`z`,`x`,`d`, and any a scope adds) | set state and advance — uppercase also works (`B` = blocked) |
 | `n` | create a new task — input accepts the pin grammar (`fix the thing pri:1 tags:{x}`, leading state token ok) |
 | `N` | add a note to the current task |
 | `e` | open in `$EDITOR` |

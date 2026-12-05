@@ -48,7 +48,7 @@ logger = logging.getLogger("punchlist-mcp")
 # ---------------------------------------------------------------------------
 
 # Match Go's DefaultLsStateOrder
-DEFAULT_STATES = ["TODO", "BEGUN", "FOLLOWUP", "PROPOSED", "DEFER", "NOTDO", "DONE"]
+DEFAULT_STATES = ["TODO", "BEGUN", "BLOCKED", "PROPOSED", "DEFER", "NOTDO", "DONE"]
 DEFAULT_ID_WIDTH = 3
 
 # ---------------------------------------------------------------------------

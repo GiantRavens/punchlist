@@ -173,7 +173,14 @@ func writeBrowseTask(t *testing.T, dir string, id int, title string) *task.Task 
 func TestBrowseStateHotkeyDefaultsAndCaseFold(t *testing.T) {
 	dir := t.TempDir()
 	tsk := writeBrowseTask(t, dir, 1, "hotkey target")
-	catalog := config.DefaultStateCatalog()
+	// FOLLOWUP is no longer a default state; a scope that lists it gets its hotkey
+	catalog, err := config.BuildStateCatalog(&config.Config{States: append(config.DefaultStates(), config.FollowupState())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, known := config.DefaultStateCatalog().Resolve("FOLLOWUP"); known {
+		t.Fatal("FOLLOWUP is still a default state")
+	}
 	m := initialModel([]*task.Task{tsk}, catalog, "")
 
 	// b -> BLOCKED under the new defaults

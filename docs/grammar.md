@@ -124,9 +124,8 @@ pin start <ids>
 pin todo <ids>
 pin done <ids>
 pin block <ids>
-pin confirm <ids>
-pin followup <ids>
-pin notdo <ids>
+pin notdo <ids> as:REASON  # how it ended: not-to-be-fixed, duplicate, aged-out ...
+pin followup <ids>       # only in a scope whose config lists a FOLLOWUP state (also: pin confirm)
 pin defer <ids>          # park (DEFER) — distinct from notdo; `pin defer "title"` creates one
 ```
 

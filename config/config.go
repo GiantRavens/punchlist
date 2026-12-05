@@ -48,7 +48,7 @@ func DefaultIDWidth() int {
 
 // default state order for ls
 func DefaultLsStateOrder() []string {
-	return []string{"TODO", "BEGUN", "BLOCKED", "FOLLOWUP", "PROPOSED", "DEFER", "NOTDO", "DONE"}
+	return []string{"TODO", "BEGUN", "BLOCKED", "PROPOSED", "DEFER", "NOTDO", "DONE"}
 }
 
 // default editor insert-mode behavior for vim-style editors

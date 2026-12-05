@@ -493,8 +493,11 @@ func newConfirmCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "confirm [id]",
 		Aliases: []string{"CONFIRM", "followup", "FOLLOWUP", "review", "REVIEW"},
-		Short:   "Mark a task as needing confirmation",
-		Args:    cobra.MinimumNArgs(1),
+		Short:   "Mark a task as needing confirmation (only in a scope whose config lists a FOLLOWUP state)",
+		Long: "Move tasks to the scope's FOLLOWUP state (also spelled CONFIRM).\n\n" +
+			"pin no longer ships this state: a scope made before 1.4 has it in its config.yaml and\n" +
+			"keeps it, and any scope can add it. Where it is absent this command says how.",
+		Args: cobra.MinimumNArgs(1),
 		// Allow titles that begin with `--` (e.g. `pin todo "--rerun the orca cycle"`)
 		// to pass through cobra's flag parser as plain args. State-creation commands
 		// take only IDs and titles; no command-specific flags. `pin <verb> --help`
@@ -505,10 +508,15 @@ func newConfirmCmd() *cobra.Command {
 			if handleHelpFlag(cmd, args) {
 				return
 			}
+			target, ok := followupState()
+			if !ok {
+				failf("%s", noFollowupMessage)
+				return
+			}
 			ids, err := parseTaskIDs(args)
 			if err != nil {
 				if shouldCreateStateFromArgs(args) {
-					if err := createTaskFromArgs(append([]string{string(task.StateConfirm)}, args...)); err != nil {
+					if err := createTaskFromArgs(append([]string{string(target)}, args...)); err != nil {
 						failf("Failed to create confirm task: %v\n", err)
 					}
 					return
@@ -516,10 +524,38 @@ func newConfirmCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			updateTaskState(ids, task.StateConfirm)
+			updateTaskState(ids, target)
 		},
 	}
 }
+
+// followupState is the scope's FOLLOWUP state under whichever name its
+// config gives it, if it has one.
+func followupState() (task.State, bool) {
+	catalog, err := loadStateCatalog()
+	if err != nil {
+		return "", false
+	}
+	for _, token := range []string{"FOLLOWUP", "CONFIRM", "REVIEW"} {
+		if canonical, known := catalog.Resolve(token); known {
+			return task.State(canonical), true
+		}
+	}
+	return "", false
+}
+
+const noFollowupMessage = `This scope has no FOLLOWUP state. pin no longer ships one, because it held three meanings:
+
+  waiting on someone      pin block ID, and note who you are waiting on
+  someone else's promise  not a ticket: keep it in the record of the meeting where it was said
+  check this again later  pin defer ID, or give it a due date
+
+To have the state in this scope anyway, add it under "states:" in .punchlist/config.yaml:
+
+    - name: FOLLOWUP
+      aliases: [followup, CONFIRM, confirm]
+      tui_hotkey: f
+`
 
 // update multiple tasks to a new state
 // takeResolution pulls an `as:REASON` word out of a close command's

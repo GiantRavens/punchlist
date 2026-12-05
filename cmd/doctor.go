@@ -385,7 +385,12 @@ func runDoctor(fix bool) (*doctorReport, error) {
 		}
 
 		if _, known := catalog.Resolve(string(t.State)); !known {
-			flag("unknown_state", "warning", fmt.Sprintf("state %q not in config states or ls_state_order", t.State), false)
+			msg := fmt.Sprintf("state %q not in config states or ls_state_order", t.State)
+			switch strings.ToUpper(strings.TrimSpace(string(t.State))) {
+			case "FOLLOWUP", "CONFIRM", "REVIEW":
+				msg += fmt.Sprintf(". pin no longer ships this state: move the ticket (pin block %d, pin defer %d or pin todo %d), or add FOLLOWUP to states: in .punchlist/config.yaml (`pin followup --help` shows the lines)", t.ID, t.ID, t.ID)
+			}
+			flag("unknown_state", "warning", msg, false)
 		}
 
 		for _, dep := range t.DepNumbers {
