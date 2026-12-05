@@ -300,3 +300,87 @@ func TestTheRadarFieldsSurviveAMerge(t *testing.T) {
 		}
 	}
 }
+
+// Regression tests for the adversarial review of 2026-12-05.
+func TestReviewFindingsStayFixed(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	read := func(id int) string {
+		state, res, of, _ := loadForTest(t, id)
+		return state + "/" + res + "/" + of
+	}
+
+	// 3: a reason given when a close command files a new ticket is kept, and
+	// a not-done ticket filed with no reason is refused like any notdo
+	executeCommand("done", "shipped thing", "as:already-satisfied")
+	executeCommand("notdo", "never do thing", "as:dupe")
+	executeCommand("notdo", "no reason thing")
+	executeCommand("todo", "filed with a reason it cannot have", "as:aged-out")
+	if got := read(1); got != "DONE/already-satisfied/" {
+		t.Errorf("done with as: on create: %s", got)
+	}
+	if got := read(2); got != "NOTDO/duplicate/" {
+		t.Errorf("notdo with as: on create: %s", got)
+	}
+	if out, _ := executeCommand("ls"); strings.Contains(out, "no reason thing") || strings.Contains(out, "it cannot have") {
+		t.Errorf("a refused create made a ticket:\n%s", out)
+	}
+
+	// nit: two reasons are refused, not read as a ticket id
+	executeCommand("todo", "a target")
+	executeCommand("notdo", "3", "as:dupe", "as:ntbf")
+	if got := read(3); got != "TODO//" {
+		t.Errorf("two reasons: %s", got)
+	}
+
+	// 4: the implicit `pin <state> <ids>` path keeps the reason rule
+	executeCommand("Notdo", "3")
+	if got := read(3); got != "TODO//" {
+		t.Errorf("pin Notdo 3 closed with no reason: %s", got)
+	}
+
+	// 5: a ticket re-closed for another reason drops its duplicate link
+	executeCommand("todo", "the original")
+	executeCommand("dupe", "3", "of", "4")
+	executeCommand("notdo", "3", "as:ntbf")
+	if got := read(3); got != "NOTDO/not-to-be-fixed/" {
+		t.Errorf("re-closed duplicate: %s", got)
+	}
+
+	// 6: a bare number at the end of reopen is a ticket, never a reason
+	executeCommand("reopen", "3", "99")
+	_, _, _, body := func() (string, string, string, string) {
+		path, _ := findTaskFile(3)
+		tk, _ := loadTask(path)
+		return "", "", "", tk.Body
+	}()
+	if strings.Contains(body, "Reopened: 99") {
+		t.Errorf("99 was taken as a reason:\n%s", body)
+	}
+}
+
+func TestEveryRadarWriterTakesTheScopeWriteLock(t *testing.T) {
+	root := NewRootCmd()
+	for _, name := range []string{"dupe", "milestone", "component", "fixed", "verified", "reopen"} {
+		cmd, _, err := root.Find([]string{name})
+		if err != nil || !mutatesPunchlist(cmd) {
+			t.Errorf("pin %s writes tickets but does not take the write lock", name)
+		}
+	}
+}
+
+// 2: where both sides hold the same state, a resolution changed on one side
+// stands whichever side sorts first.
+func TestAOneSidedResolutionChangeSurvivesAMergeInEitherOrder(t *testing.T) {
+	base := edit(mergeBase, "state: TODO", "state: NOTDO\nresolution: not-to-be-fixed")
+	for _, title := range []string{"aaa retitled", "zzz retitled"} {
+		retitled := edit(base, "title: the base title", "title: "+title)
+		duped := edit(base, "resolution: not-to-be-fixed", "resolution: duplicate\nduplicate_of: kother",
+			"- 2026-01-01T00:00:00Z: Created task", "- 2026-01-01T00:00:00Z: Created task\n- 2026-01-02T00:00:00Z: Resolved as duplicate of kother [by bob@host]")
+		got := string(mustMerge(t, base, retitled, duped).Text)
+		if !strings.Contains(got, "resolution: duplicate") || !strings.Contains(got, "duplicate_of: kother") || !strings.Contains(got, "title: "+title) {
+			t.Errorf("with the retitle %q the one-sided dupe was lost:\n%s", title, got)
+		}
+	}
+}

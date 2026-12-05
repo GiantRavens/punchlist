@@ -14,14 +14,15 @@ import (
 
 // options extracted from creation modifiers
 type createOptions struct {
-	priority  int
-	due       *time.Time
-	tags      []string
-	state     string
-	depends   []int
-	from      string // as typed after from:
-	milestone string
-	component string
+	priority   int
+	due        *time.Time
+	tags       []string
+	state      string
+	depends    []int
+	from       string // as typed after from:
+	milestone  string
+	component  string
+	resolution string // as typed after as:
 }
 
 // ticketScaffold seeds the body of a --ticket task with the three
@@ -184,6 +185,15 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	if strings.TrimSpace(opts.state) != "" {
 		state = task.State(stateCatalog.Canonicalize(opts.state))
 	}
+	// a ticket filed closed says how it ended, by the same rule as closing one
+	switch role := stateRole(stateCatalog, state); {
+	case opts.resolution != "" && role != "DONE" && role != "NOTDO":
+		return nil, fmt.Errorf("as:%s says how a ticket ended, so it goes with done or notdo", opts.resolution)
+	case opts.resolution != "" && task.ResolutionIsDone(opts.resolution) != (role == "DONE"):
+		return nil, fmt.Errorf("as:%s does not fit a ticket filed as %s", opts.resolution, state)
+	case role == "NOTDO" && opts.resolution == "" && resolutionRequired():
+		return nil, fmt.Errorf("say why it is not being done: add as:REASON, one of %s", strings.Join(task.ResolutionsFor(false), ", "))
+	}
 
 	fullTitle := title
 	title = truncateWithEllipsis(fullTitle, titleMaxLenFromConfig(cfg))
@@ -327,6 +337,9 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	// a ticket filed already done records finished work: it ended as changed
 	if stateRoleOf(state) == "DONE" {
 		newTask.Resolution = task.ResolutionChanged
+	}
+	if opts.resolution != "" {
+		newTask.Resolution = opts.resolution
 	}
 	// a default h1 body; --ticket seeds the Problem/Approach/Acceptance scaffold,
 	// and the fill flags (--problem/--approach/--acceptance/--body-file) author it
@@ -493,6 +506,15 @@ func parseCreateModifiers(args []string) (createOptions, error) {
 			opts.depends = deps
 		case "from":
 			opts.from = value
+		case "as":
+			if opts.resolution != "" {
+				return opts, fmt.Errorf("give one reason, not two (as:%s and as:%s)", opts.resolution, value)
+			}
+			r, err := task.ParseResolution(value)
+			if err != nil {
+				return opts, err
+			}
+			opts.resolution = r
 		default:
 			return opts, fmt.Errorf("unknown modifier: %s", key)
 		}
@@ -596,6 +618,8 @@ func normalizeModifierKey(key string) (string, bool) {
 		return "milestone", true
 	case "comp", "component":
 		return "component", true
+	case "as", "resolution":
+		return "as", true
 	default:
 		return "", false
 	}
