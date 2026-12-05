@@ -124,3 +124,77 @@ func TestFollowupIsNotADefaultStateAndAScopeCanAddIt(t *testing.T) {
 		t.Fatalf("confirm gave %s", state)
 	}
 }
+
+func TestWorkIsCheckedBySomeoneOtherThanWhoDidIt(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	t.Setenv("PIN_ACTOR", "skip@mjolnir")
+	executeCommand("init")
+	executeCommand("todo", "fix the sweep", "pri:p1")
+	executeCommand("todo", "a second ticket")
+	read := func(id int) (state, assignee, originator, body string) {
+		path, err := findTaskFile(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tk, err := loadTask(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(tk.State), tk.Assignee, tk.Originator, tk.Body
+	}
+	if _, _, originator, _ := read(1); originator != "skip@mjolnir" {
+		t.Fatalf("originator %q", originator)
+	}
+
+	executeCommand("fixed", "1") // no VERIFY state in this scope: refused
+	if state, _, _, _ := read(1); state != "TODO" {
+		t.Fatalf("fixed moved a ticket to %s in a scope without VERIFY", state)
+	}
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.States = append(cfg.States, config.VerifyState())
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PIN_ACTOR", "agent:worker@futhark")
+	executeCommand("fixed", "1")
+	if state, assignee, _, _ := read(1); state != "VERIFY" || assignee != "agent:worker@futhark" {
+		t.Fatalf("after fixed: %s, assignee %q", state, assignee)
+	}
+	executeCommand("verified", "1") // the worker cannot verify their own work
+	if state, _, _, _ := read(1); state != "VERIFY" {
+		t.Fatalf("the worker verified their own work: %s", state)
+	}
+	if out, _ := executeCommand("ls", "--to-verify"); strings.Contains(out, "fix the sweep") {
+		t.Fatalf("the worker's own ticket is in their queue to verify:\n%s", out)
+	}
+
+	t.Setenv("PIN_ACTOR", "skip@mjolnir")
+	if out, _ := executeCommand("ls", "--to-verify"); !strings.Contains(out, "fix the sweep") {
+		t.Fatalf("the originator does not see the ticket to verify:\n%s", out)
+	}
+	executeCommand("reopen", "1", "still exits zero on an empty bay")
+	if state, assignee, _, body := read(1); state != "TODO" || assignee != "agent:worker@futhark" || !strings.Contains(body, "Sent back from VERIFY: still exits zero on an empty bay") {
+		t.Fatalf("after reopen: %s, %q\n%s", state, assignee, body)
+	}
+
+	t.Setenv("PIN_ACTOR", "agent:worker@futhark")
+	executeCommand("fixed", "1")
+	t.Setenv("PIN_ACTOR", "skip@mjolnir")
+	executeCommand("verified", "1")
+	if state, _, _, body := read(1); state != "DONE" || !strings.Contains(body, "Verified [by skip@mjolnir]") {
+		t.Fatalf("after verified: %s\n%s", state, body)
+	}
+
+	// the worker may still close their own ticket, and the log says so
+	t.Setenv("PIN_ACTOR", "agent:worker@futhark")
+	executeCommand("fixed", "2")
+	executeCommand("done", "2")
+	if state, _, _, body := read(2); state != "DONE" || !strings.Contains(body, "Closed without being verified") {
+		t.Fatalf("unverified close: %s\n%s", state, body)
+	}
+}

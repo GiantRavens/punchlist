@@ -316,6 +316,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		DepNumbers:    opts.depends,
 		From:          from,
 		Path:          filePath,
+		Originator:    currentActor(),
 	}
 	// a ticket filed already done records finished work: it ended as changed
 	if stateRoleOf(state) == "DONE" {

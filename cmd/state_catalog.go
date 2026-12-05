@@ -28,7 +28,7 @@ func canonicalizeState(catalog *config.StateCatalog, state task.State) string {
 }
 
 // stateRoles are the states pin's own logic knows by what they mean.
-var stateRoles = []string{"TODO", "BEGUN", "DONE", "NOTDO", "PROPOSED", "BLOCKED", "DEFER", "FOLLOWUP"}
+var stateRoles = []string{"TODO", "BEGUN", "DONE", "NOTDO", "PROPOSED", "BLOCKED", "DEFER", "FOLLOWUP", "VERIFY"}
 
 // stateRole says what a ticket's state means, whatever the scope calls it: a
 // catalog may name its in-progress state STARTED with BEGUN as an alias, and
@@ -56,6 +56,9 @@ func isUnscreened(catalog *config.StateCatalog, t *task.Task) bool {
 	}
 	return false
 }
+
+// A ticket in VERIFY has been worked and ranked; it is open, and it is not
+// unscreened.
 
 func compareState(catalog *config.StateCatalog, state task.State, filter string) bool {
 	if filter == "" {

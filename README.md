@@ -112,6 +112,17 @@ pin ls --unscreened                       # open tasks nobody has ranked
 
 A task with no priority is unscreened: nobody has decided how much it matters. In the file the rank is a plain number, `priority: 1`.
 
+### Having work checked: VERIFY
+
+```bash
+pin fixed 12                          # I did the work; someone else, please check
+pin ls --to-verify                    # what is waiting for me to check
+pin verified 12                       # checked, close it
+pin reopen 12 "still fails on empty"  # send it back with the reason
+```
+
+This step is off until a scope lists a VERIFY state in its config; `pin fixed --help` shows the lines. The one who did the work cannot verify it. They can still `pin done` it, and the log says it was closed unverified. Every task records who filed it as `originator:`.
+
 ### Duplicates and milestones
 
 ```bash

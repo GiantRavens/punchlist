@@ -668,6 +668,7 @@ func updateTaskStateSingle(id int, newState task.State) error {
 	if oldState != newState {
 		changeState(t, newState)
 		addLog(t, fmt.Sprintf("State changed from %s to %s", oldState, newState))
+		noteUnverifiedClose(t, oldState, newState)
 	}
 	if newState == task.StateBegun {
 		if was := claimTask(t); was != "" {

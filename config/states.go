@@ -75,6 +75,13 @@ func FollowupState() StateConfig {
 	return StateConfig{Name: "FOLLOWUP", Aliases: []string{"followup", "CONFIRM", "confirm"}, TuiHotkey: "f"}
 }
 
+// VerifyState is the state a scope adds to have work checked by someone other
+// than the one who did it (cmd/verify.go). It is not a default: a person
+// working alone closes their own tickets.
+func VerifyState() StateConfig {
+	return StateConfig{Name: "VERIFY", Aliases: []string{"verify"}, TuiHotkey: "v"}
+}
+
 // DefaultStateCatalog returns a catalog based on default states.
 func DefaultStateCatalog() *StateCatalog {
 	catalog, err := BuildStateCatalog(&Config{
