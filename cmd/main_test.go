@@ -636,3 +636,49 @@ func TestPriorityIsTypedAndShownAsP1ToP4AndUnscreenedIsListed(t *testing.T) {
 		t.Fatalf("a ticket with a refused priority was still created:\n%s", out)
 	}
 }
+
+func TestAClosedTicketSaysHowItEnded(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	for _, title := range []string{"one", "two", "three", "four", "five"} {
+		executeCommand("todo", title)
+	}
+	resolutionOf := func(id int) string {
+		path, err := findTaskFile(id)
+		if err != nil {
+			t.Fatalf("task %d: %v", id, err)
+		}
+		tk, err := loadTask(path)
+		if err != nil {
+			t.Fatalf("task %d: %v", id, err)
+		}
+		return string(tk.State) + "/" + tk.Resolution
+	}
+	executeCommand("done", "1")
+	executeCommand("done", "2", "as:already-satisfied")
+	executeCommand("notdo", "3", "as:ntbf")
+	executeCommand("notdo", "4")
+	executeCommand("done", "5", "as:duplicate") // a not-done reason: refused, nothing changes
+	executeCommand("done", "filed already done")
+	for id, want := range map[int]string{1: "DONE/changed", 2: "DONE/already-satisfied", 3: "NOTDO/not-to-be-fixed",
+		4: "NOTDO/", 5: "TODO/", 6: "DONE/changed"} {
+		if got := resolutionOf(id); got != want {
+			t.Errorf("task %d: %s, want %s", id, got, want)
+		}
+	}
+	// a reopened ticket has not ended
+	executeCommand("todo", "3")
+	if got := resolutionOf(3); got != "TODO/" {
+		t.Errorf("reopened: %s", got)
+	}
+	// the reason survives a rewrite by another command
+	executeCommand("note", "2", "checked")
+	if got := resolutionOf(2); got != "DONE/already-satisfied" {
+		t.Errorf("after a note: %s", got)
+	}
+	out, _ := executeCommand("show", "2")
+	if !strings.Contains(out, "Resolution: already-satisfied (other work had already done it)") {
+		t.Errorf("show: %s", out)
+	}
+}

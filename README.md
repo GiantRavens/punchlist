@@ -112,6 +112,18 @@ pin ls --unscreened                       # open tasks nobody has ranked
 
 A task with no priority is unscreened: nobody has decided how much it matters. In the file the rank is a plain number, `priority: 1`.
 
+### How a task ended: resolution
+
+```bash
+pin done 12                        # resolution: changed
+pin done 12 as:already-satisfied   # other work had already done it
+pin notdo 12 as:not-to-be-fixed    # a decision not to do it (as:ntbf)
+pin notdo 12 as:duplicate          # another task covers it (as:dupe)
+pin notdo 12 as:aged-out           # closed by a rule because nobody touched it
+```
+
+The others are `behaves-correctly`, `cannot-reproduce`, `insufficient-information` and `third-party`. The reason is one line in the file, `resolution: aged-out`, and reopening the task clears it. Set `require_resolution: true` in `.punchlist/config.yaml` to make `pin notdo` refuse a close with no reason.
+
 ## Listing, searching, and inspecting tasks
 
 ```bash

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"punchlist/config"
 	"punchlist/task"
 	"strconv"
 	"strings"
@@ -184,8 +185,11 @@ func newDoneCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "done [id]",
 		Aliases: []string{"DONE"},
-		Short:   "Complete a task",
-		Args:    cobra.MinimumNArgs(1),
+		Short:   "Complete a task (as:already-satisfied when other work had already done it)",
+		Long: "Complete tasks by id, or create one already done from a title.\n\n" +
+			"A finished task records how it ended: resolution: changed. When other work had\n" +
+			"already done it, say so:\n\n  pin done 12 as:already-satisfied\n",
+		Args: cobra.MinimumNArgs(1),
 		// Allow titles that begin with `--` (e.g. `pin todo "--rerun the orca cycle"`)
 		// to pass through cobra's flag parser as plain args. State-creation commands
 		// take only IDs and titles; no command-specific flags. `pin <verb> --help`
@@ -194,6 +198,11 @@ func newDoneCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			// parse one or many ids
 			if handleHelpFlag(cmd, args) {
+				return
+			}
+			args, resolution, err := takeResolution(args, true)
+			if err != nil {
+				failf("%v\n", err)
 				return
 			}
 			ids, err := parseTaskIDs(args)
@@ -207,7 +216,7 @@ func newDoneCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			updateTaskState(ids, task.StateDone)
+			closeTasks(ids, task.StateDone, resolution)
 		},
 	}
 }
@@ -316,8 +325,17 @@ func newNotDoCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "notdo [id]",
 		Aliases: []string{"NOTDO"},
-		Short:   "Mark a task as not to do",
-		Args:    cobra.MinimumNArgs(1),
+		Short:   "Close a task without doing it, and say why (as:duplicate, as:aged-out, as:not-to-be-fixed ...)",
+		Long: "Close tasks without doing them.\n\nSay how each ended, so the closure can be read later:\n\n" +
+			"  pin notdo 12 as:not-to-be-fixed    a decision not to do it (ntbf)\n" +
+			"  pin notdo 12 as:duplicate          another ticket covers it (dupe)\n" +
+			"  pin notdo 12 as:behaves-correctly  there was no problem\n" +
+			"  pin notdo 12 as:cannot-reproduce   the problem could not be found\n" +
+			"  pin notdo 12 as:insufficient-information\n" +
+			"  pin notdo 12 as:third-party        it is someone else's to do\n" +
+			"  pin notdo 12 as:aged-out           closed by a rule because nobody touched it\n\n" +
+			"A scope with require_resolution: true in .punchlist/config.yaml refuses a notdo with no reason.\n",
+		Args: cobra.MinimumNArgs(1),
 		// Allow titles that begin with `--` (e.g. `pin todo "--rerun the orca cycle"`)
 		// to pass through cobra's flag parser as plain args. State-creation commands
 		// take only IDs and titles; no command-specific flags. `pin <verb> --help`
@@ -326,6 +344,11 @@ func newNotDoCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			// parse one or many ids
 			if handleHelpFlag(cmd, args) {
+				return
+			}
+			args, resolution, err := takeResolution(args, false)
+			if err != nil {
+				failf("%v\n", err)
 				return
 			}
 			ids, err := parseTaskIDs(args)
@@ -339,7 +362,12 @@ func newNotDoCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			updateTaskState(ids, task.StateNotDo)
+			if resolution == "" && resolutionRequired() {
+				failf("This scope asks how a ticket ended (require_resolution: true). Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s\n",
+					strings.Join(args, " "), strings.Join(task.ResolutionsFor(false), ", "))
+				return
+			}
+			closeTasks(ids, task.StateNotDo, resolution)
 		},
 	}
 }
@@ -494,6 +522,78 @@ func newConfirmCmd() *cobra.Command {
 }
 
 // update multiple tasks to a new state
+// takeResolution pulls an `as:REASON` word out of a close command's
+// arguments and checks it fits the close: a done reason with done, a
+// not-done reason with notdo.
+func takeResolution(args []string, done bool) (rest []string, resolution string, err error) {
+	for _, a := range args {
+		lower := strings.ToLower(a)
+		if !strings.HasPrefix(lower, "as:") || resolution != "" {
+			rest = append(rest, a)
+			continue
+		}
+		r, perr := task.ParseResolution(a[3:])
+		if perr != nil {
+			return nil, "", perr
+		}
+		if task.ResolutionIsDone(r) != done {
+			if done {
+				return nil, "", fmt.Errorf("%q means the work was not done; use `pin notdo ... as:%s`", r, r)
+			}
+			return nil, "", fmt.Errorf("%q means the work was done; use `pin done ... as:%s`", r, r)
+		}
+		resolution = r
+	}
+	return rest, resolution, nil
+}
+
+// resolutionRequired reports a scope that refuses a notdo with no reason.
+func resolutionRequired() bool {
+	cfg, err := config.LoadConfig()
+	return err == nil && cfg != nil && cfg.RequireResolution != nil && *cfg.RequireResolution
+}
+
+// closeTasks moves tasks to a closed state and records how each ended.
+func closeTasks(ids []int, newState task.State, resolution string) {
+	for _, id := range ids {
+		if err := updateTaskStateSingle(id, newState); err != nil {
+			if printNotPunchlistError(err) {
+				return
+			}
+			failf("Error updating task %d: %v\n", id, err)
+			continue
+		}
+		if resolution == "" {
+			continue
+		}
+		if err := setResolution(id, resolution); err != nil {
+			failf("Error recording how task %d ended: %v\n", id, err)
+		}
+	}
+}
+
+// setResolution records how a closed task ended, with a log line.
+func setResolution(id int, resolution string) error {
+	taskPath, err := findTaskFile(id)
+	if err != nil {
+		return err
+	}
+	t, err := loadTask(taskPath)
+	if err != nil {
+		return err
+	}
+	if t.Resolution == resolution {
+		return nil
+	}
+	t.Resolution = resolution
+	addLog(t, "Resolved as "+resolution)
+	if err := t.Write(taskPath); err != nil {
+		return err
+	}
+	fmt.Printf("Task %d resolved as %s\n", id, resolution)
+	return nil
+}
+
 func updateTaskState(ids []int, newState task.State) {
 	for _, id := range ids {
 		if err := updateTaskStateSingle(id, newState); err != nil {

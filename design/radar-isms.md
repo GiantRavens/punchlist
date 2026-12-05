@@ -1,6 +1,6 @@
 # What a pin is, and the Radar ideas it adopts
 
-Status: draft 2026-12-05. Part 1 (priority) is built on branch `radar-isms`. The rest is not built.
+Status: draft 2026-12-05. Parts 1 (priority) and 2 (resolution) are built on branch `radar-isms`. The rest is not built.
 
 ## What a pin is
 
@@ -54,7 +54,7 @@ agent doing triage should drive to zero.
 
 Values 5 to 10 remain valid, because files that hold them exist. They have no name.
 
-## 2. Resolution (next)
+## 2. Resolution (built)
 
 A closed pin says how it ended. One word, set when the pin is closed:
 
@@ -71,8 +71,9 @@ A closed pin says how it ended. One word, set when the pin is closed:
 | Not done | `aged-out` | closed by a rule because nobody touched it |
 
 `pin done 12` records `changed`. `pin done 12 as:already-satisfied` and
-`pin notdo 12 as:aged-out` record the others. `pin notdo` with no reason is refused once a scope
-turns resolutions on, because "not done, no reason" is the closure nobody can audit later.
+`pin notdo 12 as:aged-out` record the others. `pin notdo` with no reason is refused in a scope that sets
+`require_resolution: true`, because "not done, no reason" is the closure nobody can audit later.
+Reopening a pin clears its resolution. In a merge, the resolution travels with the state that stands.
 
 Why it is next: a rule that closes old pins is only safe if each closure says so.
 

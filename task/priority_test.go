@@ -25,3 +25,21 @@ func TestPriorityReadsAndPrintsTheFourRanks(t *testing.T) {
 		}
 	}
 }
+
+func TestResolutionsReadTheShortFormsAndKnowTheirKind(t *testing.T) {
+	for in, want := range map[string]string{"ntbf": "not-to-be-fixed", "Dupe": "duplicate", "aged out": "aged-out",
+		"already_satisfied": "already-satisfied", "changed": "changed", "cnr": "cannot-reproduce"} {
+		if got, err := ParseResolution(in); err != nil || got != want {
+			t.Errorf("ParseResolution(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := ParseResolution("whatever"); err == nil {
+		t.Error("an unknown resolution was accepted")
+	}
+	if !ResolutionIsDone("changed") || !ResolutionIsDone("already-satisfied") || ResolutionIsDone("aged-out") {
+		t.Error("done and not-done kinds are wrong")
+	}
+	if len(ResolutionsFor(true)) != 2 || len(ResolutionsFor(false)) != 7 {
+		t.Errorf("kinds: %v / %v", ResolutionsFor(true), ResolutionsFor(false))
+	}
+}
