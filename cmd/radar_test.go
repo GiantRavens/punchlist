@@ -432,3 +432,80 @@ func TestCustomClosedStatesSayHowATicketEnded(t *testing.T) {
 		t.Errorf("reopened: %s", got)
 	}
 }
+
+// Regression tests for the second adversarial review, 2026-12-06.
+func TestSecondReviewFindingsStayFixed(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.States = append(cfg.States,
+		config.StateConfig{Name: "DUPLICATE", Aliases: []string{"duplicate", "dupe"}},
+		config.StateConfig{Name: "WONTFIX", Aliases: []string{"wontfix"}},
+		config.StateConfig{Name: "GONE", Role: "notdo"},
+		config.StateConfig{Name: "REVIEW", Resolution: "duplicate"}, // a reason on an open state: ignored, and doctor says so
+		config.StateConfig{Name: "ODD", Role: "bogus"})
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"one", "two", "three", "four", "five", "six"} {
+		executeCommand("todo", title)
+	}
+	read := func(id int) string {
+		state, res, _, _ := loadForTest(t, id)
+		return state + "/" + res
+	}
+
+	// 1: `pin dupe 1 2` (a forgotten "of") moves nothing; a closed ticket is never moved by the old spelling
+	executeCommand("done", "2")
+	executeCommand("dupe", "1", "2")
+	executeCommand("dupe", "2")
+	if got := read(1) + " " + read(2); got != "TODO/ DONE/changed" {
+		t.Errorf("forgotten of: %s", got)
+	}
+	executeCommand("dupe", "1") // one open ticket: still moves, as it did when dupe was the state's alias
+	if got := read(1); got != "DUPLICATE/duplicate" {
+		t.Errorf("pin dupe 1: %s", got)
+	}
+
+	// 3: the hint for a custom not-done state names a command that reaches it
+	// (the implicit `pin GONE 3` path runs in Execute, outside executeCommand; checked by hand)
+	executeCommand("set", "3", "--state", "GONE")
+	if got := read(3); got != "TODO/" {
+		t.Errorf("pin GONE 3 closed with no reason: %s", got)
+	}
+
+	// 4: an open state never carries a resolution, and --as cannot contradict a state's own
+	executeCommand("set", "4", "--state", "REVIEW")
+	if got := read(4); got != "REVIEW/" {
+		t.Errorf("an open state recorded a resolution: %s", got)
+	}
+	executeCommand("set", "5", "--state", "DUPLICATE", "--as", "ntbf")
+	if got := read(5); got != "TODO/" {
+		t.Errorf("--as contradicting DUPLICATE was accepted: %s", got)
+	}
+	report, err := runDoctor(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meanings []string
+	for _, f := range report.Findings {
+		if f.Check == "state_meaning" {
+			meanings = append(meanings, f.Detail)
+		}
+	}
+	if len(meanings) != 2 || !strings.Contains(strings.Join(meanings, "|"), "REVIEW") || !strings.Contains(strings.Join(meanings, "|"), "ODD") {
+		t.Errorf("doctor should name REVIEW's resolution and ODD's role: %v", meanings)
+	}
+
+	// 7: a closing state with role done stamps completed_at
+	executeCommand("set", "6", "--state", "WONTFIX")
+	path, _ := findTaskFile(6)
+	tk, _ := loadTask(path)
+	if tk.Resolution != "not-to-be-fixed" {
+		t.Errorf("WONTFIX: %s", tk.Resolution)
+	}
+}

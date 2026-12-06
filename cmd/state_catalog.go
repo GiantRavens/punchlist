@@ -57,13 +57,15 @@ func stateResolution(catalog *config.StateCatalog, state task.State) string {
 	if catalog == nil {
 		return ""
 	}
-	_, r := catalog.Meaning(catalog.Canonicalize(string(state)))
-	if r != "" {
-		if parsed, err := task.ParseResolution(r); err == nil {
-			return parsed
-		}
+	role, r := catalog.Meaning(catalog.Canonicalize(string(state)))
+	if r == "" || (role != "DONE" && role != "NOTDO") {
+		return "" // a resolution says how a ticket ended; an open state has none
 	}
-	return ""
+	parsed, err := task.ParseResolution(r)
+	if err != nil || task.ResolutionIsDone(parsed) != (role == "DONE") {
+		return "" // pin doctor names the mismatch
+	}
+	return parsed
 }
 
 func stateResolutionOf(state task.State) string {

@@ -118,6 +118,38 @@ func runDoctor(fix bool) (*doctorReport, error) {
 	}
 
 	report := &doctorReport{}
+	// a state's role: and resolution: are read quietly, so a slip in them
+	// would change nothing and say nothing; doctor says it
+	for _, st := range cfg.States {
+		bad := func(detail string) {
+			report.Findings = append(report.Findings, doctorFinding{File: ".punchlist/config.yaml", Check: "state_meaning", Severity: "warning",
+				Detail: fmt.Sprintf("state %s: %s", st.Name, detail)})
+		}
+		role := strings.ToUpper(strings.TrimSpace(st.Role))
+		if role != "" {
+			known := false
+			for _, r := range config.RoleNames {
+				known = known || r == role
+			}
+			if !known {
+				bad(fmt.Sprintf("role %q is not one pin knows (%s); it is ignored", st.Role, strings.Join(config.RoleNames, ", ")))
+				continue
+			}
+		}
+		if strings.TrimSpace(st.Resolution) == "" {
+			continue
+		}
+		r, err := task.ParseResolution(st.Resolution)
+		effective, _ := catalog.Meaning(st.Name)
+		switch {
+		case err != nil:
+			bad(err.Error() + "; it is ignored")
+		case effective != "DONE" && effective != "NOTDO":
+			bad(fmt.Sprintf("resolution %s on a state that does not close a ticket; give it role: done or role: notdo, or remove the line", r))
+		case task.ResolutionIsDone(r) != (effective == "DONE"):
+			bad(fmt.Sprintf("resolution %s does not fit role %s; it is ignored", r, strings.ToLower(effective)))
+		}
+	}
 	idsSeen := map[int]string{}
 	allIDs := map[int]struct{}{}
 	maxID := 0

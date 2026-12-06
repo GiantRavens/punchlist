@@ -340,3 +340,28 @@ func TestBrowseAsksWhyBeforeANotDoClose(t *testing.T) {
 		t.Fatalf("after ntbf: mode %v, %s/%s", m.mode, fresh.State, fresh.Resolution)
 	}
 }
+
+// Moving a ticket from one not-done state to another asks again, because the
+// move clears the reason the first state recorded.
+func TestBrowseAsksWhyMovingBetweenNotDoStates(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	cfg, _ := config.LoadConfig()
+	cfg.States = append(cfg.States, config.StateConfig{Name: "WONTFIX", Aliases: []string{"wontfix"}})
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	executeCommand("todo", "a ticket")
+	executeCommand("set", "1", "--state", "WONTFIX")
+	path, _ := findTaskFile(1)
+	tsk, _ := loadTask(path)
+	if tsk.Resolution != "not-to-be-fixed" {
+		t.Fatalf("WONTFIX: %q", tsk.Resolution)
+	}
+	catalog, _ := loadStateCatalog()
+	m := initialModel([]*task.Task{tsk}, catalog, "")
+	if m = sendRune(m, 'x'); m.mode != modeReason {
+		t.Fatalf("x on a WONTFIX ticket should ask why, mode %v", m.mode)
+	}
+}
