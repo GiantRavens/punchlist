@@ -32,6 +32,7 @@ var RoleNames = []string{"TODO", "BEGUN", "BLOCKED", "PROPOSED", "DEFER", "VERIF
 // pin rewriting config.yaml drops the line, so these are read from the name.
 var knownStateMeanings = map[string]StateConfig{
 	"DUPLICATE": {Role: "NOTDO", Resolution: "duplicate"},
+	"DUPE":      {Role: "NOTDO", Resolution: "duplicate"},
 	"WONTFIX":   {Role: "NOTDO", Resolution: "not-to-be-fixed"},
 	"CANCELLED": {Role: "NOTDO", Resolution: "not-to-be-fixed"},
 	"CANCELED":  {Role: "NOTDO", Resolution: "not-to-be-fixed"},

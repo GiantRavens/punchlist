@@ -205,6 +205,10 @@ func newSetCmd() *cobra.Command {
 						fail("--as", fmt.Errorf("%q does not fit --state %s", r, *p.state))
 						return
 					}
+					if own := stateResolutionOf(*p.state); own != "" && own != r {
+						fail("--as", fmt.Errorf("%s records %s by itself; leave --as off", *p.state, own))
+						return
+					}
 					p.resolution = r
 				case stateResolutionOf(*p.state) == "" && resolutionRequired():
 					fail("--state", fmt.Errorf("say why it is not being done with --as REASON, one of %s", strings.Join(task.ResolutionsFor(false), ", ")))

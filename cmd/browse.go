@@ -260,7 +260,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if ok {
 					// a not-done close says why, as `pin notdo` does
 					if len(m.tasks) > 0 && stateRole(m.stateCatalog, task.State(stateName)) == "NOTDO" &&
-						stateRole(m.stateCatalog, m.tasks[m.cursor].State) != "NOTDO" &&
+						m.tasks[m.cursor].State != task.State(stateName) &&
 						stateResolution(m.stateCatalog, task.State(stateName)) == "" && resolutionRequired() {
 						m.mode = modeReason
 						m.pendingState = task.State(stateName)
@@ -696,7 +696,7 @@ func changeState(t *task.Task, newState task.State) {
 	if newState == task.StateBegun {
 		now := time.Now()
 		t.StartedAt = &now
-	} else if newState == task.StateDone {
+	} else if stateRoleOf(newState) == "DONE" {
 		now := time.Now()
 		t.CompletedAt = &now
 	}

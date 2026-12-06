@@ -78,14 +78,32 @@ func newDupeCmd() *cobra.Command {
 			// a scope made before 1.4 may spell its DUPLICATE state "dupe":
 			// `pin dupe 12` with no original kept working there, so it still
 			// moves the tickets to that state
+			// One ticket only: `pin dupe 1 8` is far more often a forgotten
+			// "of" than two duplicates of nothing (review 2026-12-06).
 			if n < 3 || !strings.EqualFold(args[n-2], "of") {
-				if target != task.StateNotDo {
-					if ids, err := parseTaskIDs(args); err == nil {
-						updateTaskState(ids, target)
-						return
-					}
+				refs := args
+				if n > 1 && strings.EqualFold(args[n-1], "of") {
+					refs = args[:n-1]
 				}
-				failf("Say which ticket is the original: pin dupe %s of ORIGINAL\n", strings.Join(args, " "))
+				if target != task.StateNotDo && len(refs) == 1 {
+					t, _, err := loadByRef(refs[0])
+					switch {
+					case err != nil:
+						failf("Task %q: %v\n", refs[0], err)
+					case stateRoleOf(t.State) == "DONE" || stateRoleOf(t.State) == "NOTDO":
+						failf("Task %d is already closed (%s). To mark another ticket as its duplicate: pin dupe OTHER of %d\n", t.ID, t.State, t.ID)
+					case len(duplicatesOf(t)) > 0:
+						failf("Task %d is the original of %d duplicate(s); it cannot be one itself\n", t.ID, len(duplicatesOf(t)))
+					default:
+						updateTaskState([]int{t.ID}, target)
+					}
+					return
+				}
+				if len(refs) == 2 {
+					failf("Say which ticket is the original: pin dupe %s of %s\n", refs[0], refs[1])
+					return
+				}
+				failf("Say which ticket is the original: pin dupe %s of ORIGINAL\n", strings.Join(refs, " "))
 				return
 			}
 			original, _, err := loadByRef(args[n-1])
@@ -145,8 +163,10 @@ func newDupeCmd() *cobra.Command {
 // if it has one, NOTDO otherwise.
 func duplicateState() task.State {
 	if catalog, err := loadStateCatalog(); err == nil {
-		if name, ok := catalog.Resolve("DUPLICATE"); ok {
-			return task.State(name)
+		for _, token := range []string{"DUPLICATE", "DUPE"} {
+			if name, ok := catalog.Resolve(token); ok && stateRole(catalog, task.State(name)) == "NOTDO" {
+				return task.State(name)
+			}
 		}
 	}
 	return task.StateNotDo

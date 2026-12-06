@@ -183,8 +183,12 @@ func Execute() {
 				// 2026-12-05). A reason cannot ride on this path, so it points
 				// at the command that takes one.
 				if role := stateRole(stateCatalog, newState); role == "NOTDO" && stateResolution(stateCatalog, newState) == "" && resolutionRequired() {
-					fmt.Fprintf(os.Stderr, "Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s\n",
-						strings.Join(args[1:], " "), strings.Join(task.ResolutionsFor(false), ", "))
+					hint := fmt.Sprintf("pin notdo %s as:REASON", strings.Join(args[1:], " "))
+					if newState != task.StateNotDo {
+						hint = fmt.Sprintf("pin set ID --state %s --as REASON (one ticket at a time)", newState)
+					}
+					fmt.Fprintf(os.Stderr, "Say why it is not being done: %s, where REASON is one of %s\n",
+						hint, strings.Join(task.ResolutionsFor(false), ", "))
 					os.Exit(1)
 				}
 				if err := withProjectWriteLock(rootDir, func() error {
