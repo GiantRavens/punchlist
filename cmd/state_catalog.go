@@ -41,7 +41,37 @@ func stateRole(catalog *config.StateCatalog, state task.State) string {
 			return role
 		}
 	}
+	// a state of the scope's own: what its config, or its plain name, says
+	// it means (DUPLICATE is a not-done close)
+	if catalog != nil {
+		if role, _ := catalog.Meaning(catalog.Canonicalize(string(state))); role != "" {
+			return role
+		}
+	}
 	return ""
+}
+
+// stateResolution is the resolution a state carries by itself, if any:
+// DUPLICATE ends a ticket as a duplicate without being told.
+func stateResolution(catalog *config.StateCatalog, state task.State) string {
+	if catalog == nil {
+		return ""
+	}
+	_, r := catalog.Meaning(catalog.Canonicalize(string(state)))
+	if r != "" {
+		if parsed, err := task.ParseResolution(r); err == nil {
+			return parsed
+		}
+	}
+	return ""
+}
+
+func stateResolutionOf(state task.State) string {
+	catalog, err := loadStateCatalog()
+	if err != nil {
+		return ""
+	}
+	return stateResolution(catalog, state)
 }
 
 // isUnscreened says a ticket is waiting for work and has no priority. A

@@ -191,7 +191,7 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 		return nil, fmt.Errorf("as:%s says how a ticket ended, so it goes with done or notdo", opts.resolution)
 	case opts.resolution != "" && task.ResolutionIsDone(opts.resolution) != (role == "DONE"):
 		return nil, fmt.Errorf("as:%s does not fit a ticket filed as %s", opts.resolution, state)
-	case role == "NOTDO" && opts.resolution == "" && resolutionRequired():
+	case role == "NOTDO" && opts.resolution == "" && stateResolution(stateCatalog, state) == "" && resolutionRequired():
 		return nil, fmt.Errorf("say why it is not being done: add as:REASON, one of %s", strings.Join(task.ResolutionsFor(false), ", "))
 	}
 
@@ -337,6 +337,9 @@ func createTaskInCwd(args []string, flags createFlags) (*task.Task, error) {
 	// a ticket filed already done records finished work: it ended as changed
 	if stateRoleOf(state) == "DONE" {
 		newTask.Resolution = task.ResolutionChanged
+	}
+	if r := stateResolutionOf(state); r != "" {
+		newTask.Resolution = r
 	}
 	if opts.resolution != "" {
 		newTask.Resolution = opts.resolution

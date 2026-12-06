@@ -260,7 +260,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if ok {
 					// a not-done close says why, as `pin notdo` does
 					if len(m.tasks) > 0 && stateRole(m.stateCatalog, task.State(stateName)) == "NOTDO" &&
-						stateRole(m.stateCatalog, m.tasks[m.cursor].State) != "NOTDO" && resolutionRequired() {
+						stateRole(m.stateCatalog, m.tasks[m.cursor].State) != "NOTDO" &&
+						stateResolution(m.stateCatalog, task.State(stateName)) == "" && resolutionRequired() {
 						m.mode = modeReason
 						m.pendingState = task.State(stateName)
 						m.textinput.Placeholder = "why: ntbf, dupe, aged-out, behaves-correctly, cannot-reproduce, insufficient, third-party"
@@ -687,6 +688,9 @@ func changeState(t *task.Task, newState task.State) {
 	t.DuplicateOf = "" // a reopened ticket is no longer a copy of another
 	if stateRoleOf(newState) == "DONE" {
 		t.Resolution = task.ResolutionChanged
+	}
+	if r := stateResolutionOf(newState); r != "" {
+		t.Resolution = r // a state that says how the ticket ended (DUPLICATE)
 	}
 	t.UpdatedAt = time.Now()
 	if newState == task.StateBegun {

@@ -182,7 +182,7 @@ func Execute() {
 				// rule `pin notdo` keeps: a not-done close says why (review
 				// 2026-12-05). A reason cannot ride on this path, so it points
 				// at the command that takes one.
-				if role := stateRole(stateCatalog, newState); role == "NOTDO" && resolutionRequired() {
+				if role := stateRole(stateCatalog, newState); role == "NOTDO" && stateResolution(stateCatalog, newState) == "" && resolutionRequired() {
 					fmt.Fprintf(os.Stderr, "Say why it is not being done: pin notdo %s as:REASON, where REASON is one of %s\n",
 						strings.Join(args[1:], " "), strings.Join(task.ResolutionsFor(false), ", "))
 					os.Exit(1)

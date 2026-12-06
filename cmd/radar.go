@@ -71,10 +71,20 @@ func newDupeCmd() *cobra.Command {
 			"`pin show 9` then lists them. Several people filing one problem is evidence that it\n" +
 			"matters, so the count is kept where the original is read.\n\n" +
 			"If the original is itself a duplicate, the tickets point at its original instead.",
-		Args: cobra.MinimumNArgs(3),
+		Args: cobra.MinimumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			n := len(args)
-			if !strings.EqualFold(args[n-2], "of") {
+			target := duplicateState()
+			// a scope made before 1.4 may spell its DUPLICATE state "dupe":
+			// `pin dupe 12` with no original kept working there, so it still
+			// moves the tickets to that state
+			if n < 3 || !strings.EqualFold(args[n-2], "of") {
+				if target != task.StateNotDo {
+					if ids, err := parseTaskIDs(args); err == nil {
+						updateTaskState(ids, target)
+						return
+					}
+				}
 				failf("Say which ticket is the original: pin dupe %s of ORIGINAL\n", strings.Join(args, " "))
 				return
 			}
@@ -111,9 +121,9 @@ func newDupeCmd() *cobra.Command {
 					continue
 				}
 				old := t.State
-				if stateRoleOf(old) != "NOTDO" {
-					changeState(t, task.StateNotDo)
-					addLog(t, fmt.Sprintf("State changed from %s to %s", old, task.StateNotDo))
+				if old != target {
+					changeState(t, target)
+					addLog(t, fmt.Sprintf("State changed from %s to %s", old, target))
 				}
 				t.Resolution = "duplicate"
 				t.DuplicateOf = taskName(original)
@@ -129,6 +139,17 @@ func newDupeCmd() *cobra.Command {
 			}
 		},
 	}
+}
+
+// duplicateState is where a duplicate goes: the scope's own DUPLICATE state
+// if it has one, NOTDO otherwise.
+func duplicateState() task.State {
+	if catalog, err := loadStateCatalog(); err == nil {
+		if name, ok := catalog.Resolve("DUPLICATE"); ok {
+			return task.State(name)
+		}
+	}
+	return task.StateNotDo
 }
 
 // cleanMilestone reads a typed milestone name; none or "" clears it.

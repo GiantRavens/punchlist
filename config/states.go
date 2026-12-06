@@ -13,6 +13,60 @@ type StateConfig struct {
 	Name      string   `yaml:"name"`
 	Aliases   []string `yaml:"aliases,omitempty"`
 	TuiHotkey string   `yaml:"tui_hotkey,omitempty"`
+	// Role says what a state of the scope's own means to pin, when its name
+	// does not: a WONTFIX state with role: notdo is a not-done close. One of
+	// RoleNames.
+	Role string `yaml:"role,omitempty"`
+	// Resolution is how a ticket moved into this state ended, when the state
+	// says it: DUPLICATE gives resolution: duplicate.
+	Resolution string `yaml:"resolution,omitempty"`
+	// Extra keeps fields a newer pin wrote.
+	Extra map[string]interface{} `yaml:",inline"`
+}
+
+// RoleNames are the meanings a state can be given with role:.
+var RoleNames = []string{"TODO", "BEGUN", "BLOCKED", "PROPOSED", "DEFER", "VERIFY", "DONE", "NOTDO"}
+
+// knownStateMeanings are custom state names whose meaning is plain without a
+// role: line. A scope made before pin 1.4 could not say role:, and an older
+// pin rewriting config.yaml drops the line, so these are read from the name.
+var knownStateMeanings = map[string]StateConfig{
+	"DUPLICATE": {Role: "NOTDO", Resolution: "duplicate"},
+	"WONTFIX":   {Role: "NOTDO", Resolution: "not-to-be-fixed"},
+	"CANCELLED": {Role: "NOTDO", Resolution: "not-to-be-fixed"},
+	"CANCELED":  {Role: "NOTDO", Resolution: "not-to-be-fixed"},
+}
+
+// Meaning gives the role and the resolution a canonical state carries by its
+// config (role:, resolution:) or by a name whose meaning is plain. Empty
+// strings where it carries none.
+func (c *StateCatalog) Meaning(name string) (role, resolution string) {
+	if c != nil {
+		for _, st := range c.States {
+			if !strings.EqualFold(st.Name, name) {
+				continue
+			}
+			role = strings.ToUpper(strings.TrimSpace(st.Role))
+			resolution = strings.ToLower(strings.TrimSpace(st.Resolution))
+			break
+		}
+	}
+	if known, ok := knownStateMeanings[strings.ToUpper(strings.TrimSpace(name))]; ok {
+		if role == "" {
+			role = known.Role
+		}
+		if resolution == "" {
+			resolution = known.Resolution
+		}
+	}
+	valid := false
+	for _, r := range RoleNames {
+		valid = valid || r == role
+	}
+	if !valid {
+		role = ""
+	}
+	return role, resolution
 }
 
 // StateCatalog resolves state tokens, ordering, and hotkeys.
