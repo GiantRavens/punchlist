@@ -206,7 +206,7 @@ func newSetCmd() *cobra.Command {
 						return
 					}
 					p.resolution = r
-				case resolutionRequired():
+				case stateResolutionOf(*p.state) == "" && resolutionRequired():
 					fail("--state", fmt.Errorf("say why it is not being done with --as REASON, one of %s", strings.Join(task.ResolutionsFor(false), ", ")))
 					return
 				}

@@ -384,3 +384,51 @@ func TestAOneSidedResolutionChangeSurvivesAMergeInEitherOrder(t *testing.T) {
 		}
 	}
 }
+
+// A scope's own closed states keep the rules pin's own states keep: a state
+// that says how a ticket ended records it, and one that does not asks why.
+func TestCustomClosedStatesSayHowATicketEnded(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// as work/quantum has it: a DUPLICATE state spelled "dupe", from before pin 1.4
+	cfg.States = append(cfg.States,
+		config.StateConfig{Name: "DUPLICATE", Aliases: []string{"duplicate", "dupe", "DUPE"}, TuiHotkey: "u"},
+		config.StateConfig{Name: "SHELVED", Aliases: []string{"shelved"}, Role: "notdo"})
+	if err := config.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"one", "two", "three", "four", "five"} {
+		executeCommand("todo", title)
+	}
+	read := func(id int) string {
+		state, res, of, _ := loadForTest(t, id)
+		if of != "" {
+			of = "/linked"
+		}
+		return state + "/" + res + of
+	}
+
+	executeCommand("dupe", "1")    // the old spelling still moves it to the scope's state
+	executeCommand("shelved", "2") // a not-done state with no reason of its own: refused
+	executeCommand("set", "3", "--state", "shelved", "--as", "ntbf")
+	executeCommand("dupe", "4", "of", "5") // a duplicate goes to the scope's DUPLICATE state
+	for id, want := range map[int]string{1: "DUPLICATE/duplicate", 2: "TODO/", 3: "SHELVED/not-to-be-fixed", 4: "DUPLICATE/duplicate/linked"} {
+		if got := read(id); got != want {
+			t.Errorf("task %d: %s, want %s", id, got, want)
+		}
+	}
+	// a closed ticket in a custom state is not waiting to be ranked
+	if out, _ := executeCommand("ls", "--unscreened"); strings.Contains(out, " one") || strings.Contains(out, " three") {
+		t.Errorf("closed tickets listed as unscreened:\n%s", out)
+	}
+	// reopening clears what the custom state recorded
+	executeCommand("todo", "1")
+	if got := read(1); got != "TODO/" {
+		t.Errorf("reopened: %s", got)
+	}
+}
