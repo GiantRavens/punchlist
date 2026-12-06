@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 (unreleased)
+## 1.4.0
 This version does two things. It prepares pin for a project that several people work on through one shared repository, and it adopts the habits of Apple's Radar bug tracker, so that a ticket says how much it matters, how it ended, and who checks the work. Priorities now read P1 to P4, and a ticket with none is listed as unscreened. Closing a ticket without doing it asks for a reason, and FOLLOWUP is no longer one of the states a new project starts with. Existing projects keep their states. One habit changes: `pin notdo 12` now needs a reason, such as `pin notdo 12 as:not-to-be-fixed`, unless a project turns that off. 
 
 For the shared repository: until now a ticket was known only by its number, and two people working apart could each create a ticket with the same number. Each new ticket can now also carry a short permanent key, and a project can keep some tickets private to one machine while sharing the rest. To see what sharing would change in a project before anything moves, run `pin share --init --dry-run`. A project that turns none of this on works as it did before.
