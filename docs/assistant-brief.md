@@ -14,7 +14,7 @@ punchlist_update(domain="...", id=42, state="DONE", add_note="...") → auto-log
 punchlist_summary(domain="...")                 → counts by state, priority, top tags
 ```
 
-See `mcp/CLAUDE.md` for setup. If MCP is not available, use the `pin` CLI commands below.
+See `mcp/SETUP.md` for setup. If MCP is not available, use the `pin` CLI commands below.
 
 ## Why use punchlist instead of your built-in todo tool
 

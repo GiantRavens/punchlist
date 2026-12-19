@@ -1,6 +1,6 @@
 # Punchlist MCP Server — Architecture & Plan
 
-> **Status: Implemented.** See `server.py` for the working code, `CLAUDE.md` for setup, and `../README.md` for user-facing docs. This file preserves the original design rationale.
+> **Status: Implemented.** See `server.py` for the working code, `SETUP.md` for setup, and `../README.md` for user-facing docs. This file preserves the original design rationale.
 
 ## What This Is
 
@@ -208,7 +208,7 @@ Query across all domains simultaneously.
 ```
 notebook/code/punchlist/
   PLAN.md              ← this file
-  CLAUDE.md            ← implementation guide for Claude CLI
+  SETUP.md             ← implementation and setup guide
   server.py            ← MCP server implementation
   pyproject.toml       ← package config
   README.md            ← user-facing docs

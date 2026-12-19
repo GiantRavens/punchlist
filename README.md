@@ -574,7 +574,7 @@ Task files are plain markdown with YAML frontmatter — Obsidian reads them nati
 5. punchlist_update(id=...)  → change state, add notes
 ```
 
-For implementation details, see `mcp/PLAN.md` (architecture) and `mcp/CLAUDE.md` (setup guide).
+For implementation details, see `mcp/PLAN.md` (architecture) and `mcp/SETUP.md` (setup guide).
 
 ---
 

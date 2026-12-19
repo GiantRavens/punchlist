@@ -44,3 +44,8 @@ pin
 
 ## Syncthing conflict files
 *.sync-conflict-*
+
+## agent orientation files stay local, never in the public repo
+CLAUDE.md
+CLAUDE.local.md
+.claude/
