@@ -3,8 +3,10 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"punchlist/task"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Tasks may live in subfolders of tasks/ (pin ls walks recursively), so by-id
@@ -141,5 +143,29 @@ func TestVerifyNoteWrittenFlagsConflictEvenWhenNotePresent(t *testing.T) {
 	os.WriteFile(copyPath, []byte("x"), 0o644)
 	if err := verifyNoteWritten(live, "mine"); err == nil || !strings.Contains(err.Error(), "sync-conflict") {
 		t.Fatalf("conflict sibling must fail even with our note present, got %v", err)
+	}
+}
+
+func TestStaleTicketsLimitsAndExemptions(t *testing.T) {
+	now := time.Now()
+	old := now.AddDate(0, 0, -100)
+	past := now.AddDate(0, 0, -3)
+	mk := func(id int, st task.State, tags []string, due *time.Time) *task.Task {
+		return &task.Task{ID: id, Title: "t", State: st, Tags: tags, Due: due, CreatedAt: old}
+	}
+	tickets := []*task.Task{
+		mk(1, task.StateTodo, nil, nil),
+		mk(2, task.StateTodo, []string{"horizon"}, nil),
+		mk(3, task.StateTodo, []string{"captain"}, &past),
+		mk(4, task.StateDefer, nil, nil),
+		{ID: 5, Title: "fresh", State: task.StateTodo, CreatedAt: now},
+		mk(6, task.StateDone, nil, nil),
+	}
+	r := staleTickets(tickets, map[task.State]int{task.StateBegun: 14, task.StateTodo: 60}, now)
+	if len(r.Stale) != 2 || r.Stale[0].ID != 3 || len(r.Stale[0].Escalate) != 2 || r.Stale[1].ID != 1 {
+		t.Fatalf("stale = %+v", r.Stale)
+	}
+	if r.Deferred != 1 {
+		t.Errorf("deferred = %d, want 1", r.Deferred)
 	}
 }
