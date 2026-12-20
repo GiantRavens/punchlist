@@ -43,6 +43,30 @@ func wantsHelp(args []string) bool {
 // a top-level-only ReadDir here made every by-id command fail on tasks
 // that ls had just shown (futhark bridge punchlist deck, 2026-07-15).
 func findTaskFile(id int) (string, error) {
+	path, err := findTaskFileUnguarded(id)
+	if err != nil {
+		return "", err
+	}
+	if conflicts := syncConflicts(path); len(conflicts) > 0 {
+		return "", conflictError(id, conflicts)
+	}
+	return path, nil
+}
+
+// syncConflicts lists the Syncthing conflict copies of a task file: the
+// siblings named <task>.sync-conflict-<stamp>-<device>.md that a lost
+// concurrent write leaves behind.
+func syncConflicts(path string) []string {
+	base := strings.TrimSuffix(path, ".md")
+	matches, _ := filepath.Glob(strings.NewReplacer("[", "[[]", "*", "[*]", "?", "[?]").Replace(base) + ".sync-conflict-*")
+	return matches
+}
+
+func conflictError(id int, conflicts []string) error {
+	return fmt.Errorf("task %d has a Syncthing conflict copy, so a concurrent write lost data: %s. Do not repair it from several sessions at once; one session diffs the copy against the live file, re-adds what is missing, and sets the copy aside (pin #75)", id, strings.Join(conflicts, ", "))
+}
+
+func findTaskFileUnguarded(id int) (string, error) {
 	tasksPath, err := tasksDir()
 	if err != nil {
 		return "", err
@@ -104,6 +128,12 @@ func findTaskFile(id int) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
+		for _, m := range matches {
+			if strings.Contains(filepath.Base(m), ".sync-conflict-") {
+				live := filepath.Join(filepath.Dir(m), strings.SplitN(filepath.Base(m), ".sync-conflict-", 2)[0]+".md")
+				return "", conflictError(id, syncConflicts(live))
+			}
+		}
 		if root, err := punchlistRoot(); err == nil {
 			if private, ok := privateTwin(root, matches); ok {
 				return private, nil

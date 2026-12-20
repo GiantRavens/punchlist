@@ -96,3 +96,50 @@ func TestShowMissingTaskRecordsFailure(t *testing.T) {
 		t.Errorf("expected exitCode 1 after show of a missing task, got %d", exitCode)
 	}
 }
+
+// pin #75: a Syncthing conflict copy beside a task means a concurrent write
+// lost data. Every by-id command must say so and name the copy.
+func TestFindTaskFileNamesSyncConflict(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "contested task")
+
+	live, err := findTaskFile(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := strings.TrimSuffix(live, ".md") + ".sync-conflict-20261217-024836-E6KW2BQ.md"
+	data, _ := os.ReadFile(live)
+	if err := os.WriteFile(copyPath, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = findTaskFile(1)
+	if err == nil || !strings.Contains(err.Error(), "sync-conflict-20261217-024836-E6KW2BQ") || strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("want an error naming the conflict copy, got %v", err)
+	}
+}
+
+func TestVerifyNoteWrittenFlagsConflictEvenWhenNotePresent(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "contested task")
+	live, _ := findTaskFile(1)
+	tk, _ := loadTask(live)
+	addNote(tk, "mine")
+	if err := tk.Write(live); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyNoteWritten(live, "mine"); err != nil {
+		t.Fatalf("clean write should verify: %v", err)
+	}
+	if err := verifyNoteWritten(live, "lost one"); err == nil {
+		t.Fatal("a note missing on re-read must fail")
+	}
+	copyPath := strings.TrimSuffix(live, ".md") + ".sync-conflict-20261217-025525-E6KW2BQ.md"
+	os.WriteFile(copyPath, []byte("x"), 0o644)
+	if err := verifyNoteWritten(live, "mine"); err == nil || !strings.Contains(err.Error(), "sync-conflict") {
+		t.Fatalf("conflict sibling must fail even with our note present, got %v", err)
+	}
+}

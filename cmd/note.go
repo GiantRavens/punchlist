@@ -77,6 +77,11 @@ func newNoteCmd() *cobra.Command {
 				return
 			}
 
+			if err := verifyNoteWritten(taskPath, args[1]); err != nil {
+				failf("Error: %v\n", err)
+				return
+			}
+
 			fmt.Printf("Added note to task %d\n", id)
 		},
 	}
@@ -266,4 +271,22 @@ func removeNoteItem(body string, targetIndex int) (string, string, error) {
 	}
 	newBody := joinBlocks(before, newSection, after)
 	return newBody, removedText, nil
+}
+
+// verifyNoteWritten re-reads the task after a note write. It fails when the
+// note did not survive, and when a Syncthing conflict copy now sits beside the
+// task: that means a concurrent writer's note was just lost, even if ours is
+// present (pin #75).
+func verifyNoteWritten(path, message string) error {
+	t, err := loadTask(path)
+	if err != nil {
+		return fmt.Errorf("the note was written but the task would not re-read: %v", err)
+	}
+	if !strings.Contains(t.Body, ": "+message) {
+		return fmt.Errorf("the note did not survive a re-read of %s; another writer may have replaced the file. Check with `pin note ls` and write it again", path)
+	}
+	if conflicts := syncConflicts(path); len(conflicts) > 0 {
+		return conflictError(t.ID, conflicts)
+	}
+	return nil
 }
