@@ -327,8 +327,31 @@ func newLsCmd() *cobra.Command {
 				tasks = ready
 			}
 
+			// The default view leaves out parked (DEFER) tickets and says
+			// how many, so nothing drops out of sight (pin #9). Naming a
+			// state, --deferred or --json shows them: a program reading
+			// the list needs all of it.
+			parked := 0
+			if showDeferred, _ := cmd.Flags().GetBool("deferred"); filterToken == "" && !showDeferred && !jsonOutput {
+				var kept []*task.Task
+				for _, t := range tasks {
+					if stateRole(stateCatalog, t.State) == "DEFER" {
+						parked++
+						continue
+					}
+					kept = append(kept, t)
+				}
+				tasks = kept
+			}
+			reportParked := func() {
+				if parked > 0 {
+					fmt.Printf("%d deferred not shown (pin ls --deferred)\n", parked)
+				}
+			}
+
 			if len(tasks) == 0 {
 				fmt.Println("No matches found.")
+				reportParked()
 				return
 			}
 
@@ -395,6 +418,7 @@ func newLsCmd() *cobra.Command {
 				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
+			reportParked()
 		},
 	}
 
@@ -421,6 +445,7 @@ func newLsCmd() *cobra.Command {
 	cmd.Flags().Int("chunk", 0, "Alias for --limit")
 	cmd.Flags().Int("page", 1, "1-based page number when using --limit")
 	cmd.Flags().Bool("json", false, "Output as JSON")
+	cmd.Flags().Bool("deferred", false, "Include parked (DEFER) tickets, which the default listing leaves out")
 	cmd.Flags().Bool("ready", false, "Show only tasks whose dependencies are all done")
 
 	return cmd

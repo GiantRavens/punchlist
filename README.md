@@ -174,6 +174,10 @@ pin search "release"          # full-text search across title, body, frontmatter
 pin show 12                   # full task detail
 ```
 
+### Deferred and stale tickets
+
+`pin ls` leaves out deferred tickets and says how many; `pin ls --deferred` includes them and `pin ls --json` always does. `pin defer ID "why it waits"` parks a ticket and records the reason. `pin stale` lists open tickets with no change of state for too long. `pin reaffirm ID -m "why"` records that one is still wanted and restarts its clock.
+
 ### Machine-readable JSON output
 
 All read commands support `--json` for use in scripts and AI pipelines:
@@ -665,6 +669,8 @@ pin resolve --confirm 12   # acknowledge a merge that overruled or kept a DONE s
 ```
 
 With the driver, most ticket merges never stop. Without it (a fresh clone, a CI runner), git leaves conflict markers and `pin resolve` gives the same file the driver would have: it reads the three versions from git's index, not the markers. It writes the working file and stops; you read it and `git add` it. If you have already edited the conflicted file by hand, `pin resolve` leaves it alone unless you pass `--force`.
+
+If the folder is synced by Syncthing and two machines wrote one ticket at once, `pin resolve --sync` merges the `.sync-conflict-` copy back into the ticket and moves the copy to `.punchlist/local/conflicts/`. It needs no git.
 
 **At the forge.** GitHub and GitLab merge on their own servers, where no clone's merge driver runs: there a ticket is plain text, and because every change moves `updated_at`, a pull request whose branch touched a ticket that has since changed on the default branch is reported as conflicting. (A tracked `.gitattributes` does not change this; GitHub ignores even git's built-in `union` driver.) The way through is one merge on your machine:
 

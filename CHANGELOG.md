@@ -1,6 +1,16 @@
 # Changelog
 
 ## Unreleased
+`pin ls` now leaves out deferred (parked) tickets, so the list shows work you might pick up. The last line says how many are hidden. To see them, run `pin ls --deferred` for everything, or `pin ls defer` for only the parked ones. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #9)
+
+`pin defer` now takes a reason and writes it in the ticket's log: `pin defer 12 "waiting for the release"`. The reason is a last argument of two or more words. (pin #9)
+
+`pin reaffirm ID` records that you looked at an open ticket and still want it, without changing its state: `pin reaffirm 12 -m "after the release"`. `pin stale` then counts that ticket's age from that day, and shows how many times it has been reaffirmed without moving. A ticket kept again and again may be one to close or defer. (pin #9)
+
+`pin resolve --sync` repairs the conflict copy Syncthing leaves when two machines write one ticket at once. It merges the copy back into the ticket, keeping every log line and note from both, and moves the copy to `.punchlist/local/conflicts/`. Where both sides rewrote the same text differently it changes nothing and names the file. Run it from one machine only. A note that was removed on one side only will come back. Try it: `pin resolve --sync`. (pin #75)
+
+In the web board that ships with pin, choosing NOTDO now asks for a reason instead of failing, a note that starts with a dash is saved, and a new task titled only with numbers is refused rather than being read as a task number. (pin #19)
+
 When two sessions write a note to the same ticket at nearly the same moment on synced storage (Syncthing), one note can be lost and a conflict copy of the ticket is left beside it. Until now pin said "ambiguous" and the lost note went unnoticed. Now `pin note` re-reads the ticket after writing and exits with an error if its note is missing, or if a `.sync-conflict-` copy sits beside the ticket, even when its own note is present, because that means someone else's note was just lost. Any command that names a ticket with a conflict copy stops and names the copy. Try it: copy a ticket file to `<name>.sync-conflict-20260101-000000-ABCDEFG.md` and run `pin show` on it. This detects the loss; it does not prevent two hosts from racing (pin #75).
 
 `pin stale` lists open tickets that have sat too long without a change of state, so a sweep or a person can decide what to do with them. It reports and changes nothing. BEGUN tickets are stale after 14 days and TODO tickets after 60 (`--begun-days`, `--todo-days`); age runs from the last state change in the ticket's log. A ticket past its due date, or tagged `captain`, is marked as needing a person, and a ticket tagged `horizon` is never listed. Parked (DEFER) tickets are counted, not listed. `--json` prints `{stale, deferred}`. Try it: `pin stale`. (pin #9)

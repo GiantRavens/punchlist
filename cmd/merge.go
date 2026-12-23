@@ -523,6 +523,29 @@ var stateMarkers = []string{"state changed from"}
 // "State changed from", "priority changed from", "priority set to", "added
 // due date", "due date changed to"). With no such entry, the newest entry
 // it added at all; with none of those either, its updated_at.
+// markedActivity is activity for one field only: zero when none of the
+// side's own lines changed it.
+func markedActivity(side *task.Task, baseLog map[string]bool, markers []string) (time.Time, string) {
+	var at time.Time
+	actor := ""
+	for _, e := range logEntriesOf(side) {
+		if baseLog[e.text] || e.at.IsZero() {
+			continue
+		}
+		line := strings.SplitN(e.text, "\n", 2)[0]
+		if strings.Contains(line, ": Merge: ") {
+			continue
+		}
+		for _, marker := range markers {
+			if strings.Contains(strings.ToLower(line), ": "+marker) && !e.at.Before(at) {
+				at = e.at
+				actor, _ = logLineActor(line)
+			}
+		}
+	}
+	return at, actor
+}
+
 func activity(side *task.Task, baseLog map[string]bool, markers []string) (time.Time, string) {
 	var at, anyAt time.Time
 	actor, anyActor := "", ""
@@ -628,6 +651,22 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 		baseLog[e.text] = true
 	}
 
+	// With no common ancestor (a Syncthing conflict copy, pin #75) the
+	// lines both sides hold are the history they share. A side whose own
+	// lines never moved a field did not change it, so a later note there
+	// must not outrank the other side's DONE or priority change.
+	if !hasBase {
+		theirs := map[string]bool{}
+		for _, e := range logEntriesOf(second) {
+			theirs[e.text] = true
+		}
+		for _, e := range logEntriesOf(first) {
+			if theirs[e.text] {
+				baseLog[e.text] = true
+			}
+		}
+	}
+
 	// later says whether the first side's change to a field is the one that
 	// stands when both changed it, and when and by whom the other was made.
 	// Two changes logged in the same second cannot be told apart by time, so
@@ -640,8 +679,12 @@ func mergeTicket(baseText, oursText, theirsText []byte) (*mergeResult, error) {
 		loser     string
 	}
 	later := func(f, s string, markers ...string) verdict {
-		fAt, fWho := activity(first, baseLog, markers)
-		sAt, sWho := activity(second, baseLog, markers)
+		act := activity
+		if !hasBase && len(markers) > 0 {
+			act = markedActivity
+		}
+		fAt, fWho := act(first, baseLog, markers)
+		sAt, sWho := act(second, baseLog, markers)
 		v := verdict{firstWins: fAt.After(sAt), at: fAt, loser: sWho}
 		if fAt.Equal(sAt) {
 			v.firstWins = f >= s

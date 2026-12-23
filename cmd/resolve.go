@@ -159,7 +159,7 @@ func indexStage(top, path string, stage int) (text []byte, ok bool) {
 }
 
 func newResolveCmd() *cobra.Command {
-	var confirm, force bool
+	var confirm, force, syncCopies bool
 	cmd := &cobra.Command{
 		Use:   "resolve [path...]",
 		Short: "Merge conflicted tickets by their structure, from the three versions git kept",
@@ -177,11 +177,18 @@ func newResolveCmd() *cobra.Command {
 			"A clone without the driver gets the same result from this command.\n\n" +
 			"A file that is not a well-formed ticket is left to git's own merge. A working file that no longer\n" +
 			"holds conflict markers is taken as already edited by hand and left alone, unless --force.\n\n" +
+			"`pin resolve --sync [ID...]` repairs a Syncthing conflict copy instead: it merges the copy into the\n" +
+			"live ticket the same way, keeping every log line and note from both, and moves the copy to\n" +
+			".punchlist/local/conflicts/. No git is needed. Run it from one machine only.\n\n" +
 			"`pin resolve --confirm ID` acknowledges a merge that overruled or kept a DONE state, which\n" +
 			"`pin doctor` lists until someone has looked.",
 		Run: func(cmd *cobra.Command, args []string) {
 			if confirm {
 				runConfirmClash(args)
+				return
+			}
+			if syncCopies {
+				runResolveSync(args)
 				return
 			}
 			cwd, err := os.Getwd()
@@ -278,6 +285,7 @@ func newResolveCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "rebuild a conflicted ticket even if its working file was already edited by hand")
+	cmd.Flags().BoolVar(&syncCopies, "sync", false, "merge Syncthing conflict copies back into their tickets: pin resolve --sync [ID...]")
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "acknowledge a merge that settled a DONE state: pin resolve --confirm ID")
 	return cmd
 }

@@ -63,7 +63,7 @@ func syncConflicts(path string) []string {
 }
 
 func conflictError(id int, conflicts []string) error {
-	return fmt.Errorf("task %d has a Syncthing conflict copy, so a concurrent write lost data: %s. Do not repair it from several sessions at once; one session diffs the copy against the live file, re-adds what is missing, and sets the copy aside (pin #75)", id, strings.Join(conflicts, ", "))
+	return fmt.Errorf("task %d has a Syncthing conflict copy, so a concurrent write lost data: %s. Do not repair it from several sessions at once; one session runs `pin resolve --sync %d`, which merges the copy back and sets it aside (pin #75)", id, strings.Join(conflicts, ", "), id)
 }
 
 func findTaskFileUnguarded(id int) (string, error) {
@@ -408,7 +408,7 @@ func newNotDoCmd() *cobra.Command {
 // than minting a state the catalog does not know.
 func newDeferCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                "defer [id]",
+		Use:                `defer [id...] ["reason"]`,
 		Aliases:            []string{"DEFER", "park", "PARK"},
 		Short:              "Park a task as deferred (DEFER — not closed, may come back)",
 		Args:               cobra.MinimumNArgs(1),
@@ -422,6 +422,16 @@ func newDeferCmd() *cobra.Command {
 				failf("%v\n", err)
 				return
 			}
+			// a last argument of several words is why it is parked
+			// (pin #9). One word is not taken as a reason: it is more
+			// likely a mistyped id.
+			reason := ""
+			if n := len(args); n > 1 && strings.ContainsAny(strings.TrimSpace(args[n-1]), " \t") {
+				if _, err := parseTaskIDs(args[:n-1]); err == nil {
+					reason = strings.Join(strings.Fields(args[n-1]), " ")
+					args = args[:n-1]
+				}
+			}
 			ids, err := parseTaskIDs(args)
 			if err != nil {
 				if shouldCreateStateFromArgs(args) {
@@ -433,9 +443,41 @@ func newDeferCmd() *cobra.Command {
 				failf("Invalid task IDs: %v\n", err)
 				return
 			}
-			updateTaskState(ids, target)
+			for _, id := range ids {
+				if err := updateTaskStateSingle(id, target); err != nil {
+					if printNotPunchlistError(err) {
+						return
+					}
+					failf("Error updating task %d: %v\n", id, err)
+					continue
+				}
+				if reason != "" {
+					if err := logDeferReason(id, reason); err != nil {
+						failf("Task %d was deferred, but the reason was not recorded: %v\n", id, err)
+					}
+				}
+			}
 		},
 	}
+}
+
+func logDeferReason(id int, reason string) error {
+	root, err := punchlistRoot()
+	if err != nil {
+		return err
+	}
+	return withProjectWriteLock(root, func() error {
+		path, err := findTaskFile(id)
+		if err != nil {
+			return err
+		}
+		t, err := loadTask(path)
+		if err != nil {
+			return err
+		}
+		addLog(t, "Deferred: "+reason)
+		return t.Write(path)
+	})
 }
 
 // create the propose command: a ticket for someone else to accept (pin #63).

@@ -104,6 +104,7 @@ Zsh cwd hook snippet (optional, for prompt or env):
 	cmd.AddCommand(newEventsCmd())
 	cmd.AddCommand(newNextCmd())
 	cmd.AddCommand(newStaleCmd())
+	cmd.AddCommand(newReaffirmCmd())
 	cmd.AddCommand(newCloseMergedCmd())
 	cmd.AddCommand(newDeferCmd())
 	cmd.AddCommand(newNotDoCmd())
