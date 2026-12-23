@@ -82,6 +82,14 @@ SORTS = (("newest", "newest first"), ("oldest", "oldest first"),
          ("updated", "recently updated"), ("id", "by number"))
 DEFAULT_SORT = "newest"
 
+# The reasons `pin notdo ... as:REASON` accepts; pin refuses a close without one.
+NOTDO_REASONS = ("not-to-be-fixed", "duplicate", "behaves-correctly", "cannot-reproduce",
+                 "insufficient-information", "third-party", "aged-out")
+# the states that take a reason; pin rejects as: on any other
+_NOTDO_STATES = {"NOTDO", "DUPLICATE", "DUPE", "WONTFIX", "CANCELLED", "CANCELED"}
+# pin reads a bare number as a task id, so `pin todo 12` moves task 12 to TODO.
+_ID_LIKE_RE = re.compile(r"#?\d+(?:[\s,]+#?\d+)*")
+
 
 def _sorted_tasks(tasks: list[dict], sort: str) -> list[dict]:
     key = sort if sort in dict(SORTS) else DEFAULT_SORT
@@ -174,7 +182,9 @@ def render_ticket(ctx: dict, task_id: int, states: list[str] | None = None) -> s
                   f'<input type=hidden name=id value="{task_id}">')
         state_opts = "".join(f'<option{(" selected" if s == task.get("state") else "")}>{e(s)}</option>' for s in states)
         controls = (f'<div class=acts><form method=post action=/punchlists/action>{common}<input type=hidden name=do value=state>'
-                    f'<select name=state>{state_opts}</select><button>set state</button></form>'
+                    f'<select name=state>{state_opts}</select>'
+                    f'<select name=reason title="why, when not doing it"><option value="">reason (for NOTDO)</option>'
+                    f'{"".join(f"<option>{r}</option>" for r in NOTDO_REASONS)}</select><button>set state</button></form>'
                     f'<form method=post action=/punchlists/action>{common}<input type=hidden name=do value=priority>'
                     f'<input name=priority type=number min=0 max=10 value="{int(task.get("priority") or 0)}"><button>set priority</button></form></div>'
                     f'<form class=create method=post action=/punchlists/action>{common}<input type=hidden name=do value=note>'
@@ -202,6 +212,8 @@ def mutate(form: dict[str, str]) -> tuple[str, str]:
         title = form.get("title", "").strip()
         if not title:
             raise ValueError("title is required")
+        if _ID_LIKE_RE.fullmatch(title):
+            raise ValueError("a title that is only numbers would be read as a task id; add a word")
         args = ["todo", title]
         if form.get("priority", "").strip():
             args.append("pri:" + str(int(form["priority"])))
@@ -221,7 +233,8 @@ def mutate(form: dict[str, str]) -> tuple[str, str]:
         note = form.get("note", "").strip()
         if not note:
             raise ValueError("note is required")
-        _run(ctx, ["note", str(task_id), note])
+        # a note that opens with a dash would be read as a flag
+        _run(ctx, ["note", *(["--"] if note.startswith("-") else []), str(task_id), note])
     elif action == "priority":
         _run(ctx, ["pri", str(task_id), str(int(form.get("priority") or 0))])
     elif action == "state":
@@ -230,7 +243,13 @@ def mutate(form: dict[str, str]) -> tuple[str, str]:
             raise ValueError("invalid state")
         state_cmd = {"BEGUN": "start", "DONE": "done", "TODO": "todo",
                      "FOLLOWUP": "confirm", "NOTDO": "notdo"}.get(state, state)
-        _run(ctx, [state_cmd, str(task_id)])
+        args = [state_cmd, str(task_id)]
+        reason = form.get("reason", "")
+        if reason and state.upper() in _NOTDO_STATES:
+            if reason not in NOTDO_REASONS:
+                raise ValueError("invalid reason")
+            args.append("as:" + reason)
+        _run(ctx, args)
     else:
         raise ValueError("unknown Punchlist action")
     verified = _json(ctx, ["show", "--json", str(task_id)])
