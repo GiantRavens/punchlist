@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 (unreleased)
+This version keeps the ticket list short as a project ages. `pin ls` now shows open tickets and says how many closed and deferred ones it left out, so run `pin ls all` to see everything. A new command, `pin stale`, lists tickets that have sat too long, `pin reaffirm` records that one is still wanted, and `pin resolve --sync` repairs the conflict copies that Syncthing leaves.
+
 `pin ls` now lists open tickets only. Closed ones (DONE, NOTDO, DUPLICATE and any state a project reads the same way) used to print too, after everything else, so a long project ended in a wall of them. The last line says how many are hidden. To see them, run `pin ls all` or `pin ls --all`, or name one state, as in `pin ls done`. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #44)
 
 `pin share` and `pin private` no longer change a ticket's "last updated" date. Moving a ticket between the private and shared folders is not work on it, but turning sharing on used to mark every ticket as touched that day, which made old work look current. The move is still written in the ticket's log. Dates already overwritten are not restored. (pin #79)
