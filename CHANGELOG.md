@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (unreleased)
+## 1.5.0
 This version keeps the ticket list short as a project ages. `pin ls` now shows open tickets and says how many closed and deferred ones it left out, so run `pin ls all` to see everything. A new command, `pin stale`, lists tickets that have sat too long, `pin reaffirm` records that one is still wanted, and `pin resolve --sync` repairs the conflict copies that Syncthing leaves.
 
 `pin ls` now lists open tickets only. Closed ones (DONE, NOTDO, DUPLICATE and any state a project reads the same way) used to print too, after everything else, so a long project ended in a wall of them. The last line says how many are hidden. To see them, run `pin ls all` or `pin ls --all`, or name one state, as in `pin ls done`. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #44)
