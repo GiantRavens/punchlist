@@ -71,7 +71,7 @@ func TestAMilestoneIsATargetManyTicketsShare(t *testing.T) {
 			t.Errorf("task %d milestone %q, want %q", id, got, want)
 		}
 	}
-	out, _ := executeCommand("ls", "--milestone", "1.5.0")
+	out, _ := executeCommand("ls", "--all", "--milestone", "1.5.0")
 	if !strings.Contains(out, "ship the parser P1 ms:1.5.0") || !strings.Contains(out, "write the docs") || strings.Contains(out, "someday") {
 		t.Errorf("ls --milestone:\n%s", out)
 	}

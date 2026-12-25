@@ -37,7 +37,7 @@ You can list/dump all tasks with a simple:
 
 `pin ls`
 
-and you'll see every task by state order.
+and you'll see every open task by state order. Closed tasks (DONE, NOTDO, DUPLICATE and the like) and deferred ones are left out, and the last lines say how many. `pin ls all` or `--all` lists everything, and `--json` always does.
 
 If you just want to see open todos filter with:
 
@@ -46,7 +46,7 @@ If you just want to see open todos filter with:
 and you'll just see all open TODO tickets.
 
 ```
-pin ls [path] [state] [flags]
+pin ls [path] [state|all] [flags]
 ```
 
 Note that --status and --state are aliases, and you can list any configured state (states/aliases live in `.punchlist/config.yaml`).
@@ -57,6 +57,8 @@ flags:
 - `--pri <int>`
 - `--tag <tag>` (repeatable)
 - `--state <state>`
+- `--all` (include closed and deferred tasks)
+- `--deferred` (include deferred tasks)
 - `--status <state>` (alias)
 - `--order state|id|priority|date`
 - `--reverse`

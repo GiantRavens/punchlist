@@ -1,7 +1,11 @@
 # Changelog
 
 ## Unreleased
-`pin ls` now leaves out deferred (parked) tickets, so the list shows work you might pick up. The last line says how many are hidden. To see them, run `pin ls --deferred` for everything, or `pin ls defer` for only the parked ones. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #9)
+`pin ls` now lists open tickets only. Closed ones (DONE, NOTDO, DUPLICATE and any state a project reads the same way) used to print too, after everything else, so a long project ended in a wall of them. The last line says how many are hidden. To see them, run `pin ls all` or `pin ls --all`, or name one state, as in `pin ls done`. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #44)
+
+`pin share` and `pin private` no longer change a ticket's "last updated" date. Moving a ticket between the private and shared folders is not work on it, but turning sharing on used to mark every ticket as touched that day, which made old work look current. The move is still written in the ticket's log. Dates already overwritten are not restored. (pin #79)
+
+`pin ls` now leaves out deferred (parked) tickets, so the list shows work you might pick up. The last line says how many are hidden. To see them, run `pin ls --deferred`, or `pin ls defer` for only the parked ones. `pin ls --json` still returns every ticket, so scripts are unaffected. (pin #9)
 
 `pin defer` now takes a reason and writes it in the ticket's log: `pin defer 12 "waiting for the release"`. The reason is a last argument of two or more words. (pin #9)
 

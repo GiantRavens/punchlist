@@ -160,3 +160,33 @@ func TestDeferRecordsReason(t *testing.T) {
 		t.Errorf("state %s body %s", tk.State, tk.Body)
 	}
 }
+
+func TestLsHidesClosedAndSaysSo(t *testing.T) {
+	teardown := setupTest(t)
+	defer teardown()
+	executeCommand("init")
+	executeCommand("todo", "live ticket")
+	executeCommand("todo", "finished ticket")
+	executeCommand("todo", "dropped ticket")
+	executeCommand("done", "2")
+	executeCommand("notdo", "3", "as:not-to-be-fixed")
+
+	out, _ := executeCommand("ls")
+	if !strings.Contains(out, "live ticket") || strings.Contains(out, "finished ticket") ||
+		strings.Contains(out, "dropped ticket") || !strings.Contains(out, "2 closed not shown (pin ls --all)") {
+		t.Errorf("default ls:\n%s", out)
+	}
+	for _, args := range [][]string{{"ls", "all"}, {"ls", "--all"}, {"ls", "--json"}} {
+		out, _ := executeCommand(args...)
+		if !strings.Contains(out, "finished ticket") || !strings.Contains(out, "dropped ticket") {
+			t.Errorf("%v should show closed tickets:\n%s", args, out)
+		}
+	}
+	if out, _ := executeCommand("ls", "done"); !strings.Contains(out, "finished ticket") || strings.Contains(out, "not shown") {
+		t.Errorf("ls done:\n%s", out)
+	}
+	executeCommand("done", "1")
+	if out, _ := executeCommand("ls"); !strings.Contains(out, "No matches") || !strings.Contains(out, "3 closed not shown") {
+		t.Errorf("all closed:\n%s", out)
+	}
+}

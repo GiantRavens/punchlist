@@ -99,7 +99,7 @@ pin done <id>               # or pin block <id> with a reason
 ## Quick reference
 
 ```bash
-pin ls                      # all tasks
+pin ls                      # open tasks (pin ls all for everything)
 pin ls todo                 # filter by state
 pin ls --ready              # tasks with all dependencies met
 pin show --json <id>        # full task as JSON

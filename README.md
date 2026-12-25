@@ -162,7 +162,8 @@ The others are `behaves-correctly`, `cannot-reproduce`, `insufficient-informatio
 ## Listing, searching, and inspecting tasks
 
 ```bash
-pin ls                        # all tasks, grouped by state
+pin ls                        # open tasks, grouped by state
+pin ls all                    # closed and deferred tasks too
 pin ls todo                   # filter by state
 pin ls todo --tag launch      # filter by tag
 pin ls --order id             # sort by id instead of state
@@ -176,7 +177,7 @@ pin show 12                   # full task detail
 
 ### Deferred and stale tickets
 
-`pin ls` leaves out deferred tickets and says how many; `pin ls --deferred` includes them and `pin ls --json` always does. `pin defer ID "why it waits"` parks a ticket and records the reason. `pin stale` lists open tickets with no change of state for too long. `pin reaffirm ID -m "why"` records that one is still wanted and restarts its clock.
+`pin ls` leaves out closed and deferred tickets and says how many of each. `pin ls --deferred` includes the deferred ones, `pin ls all` (or `--all`) includes everything, naming a state such as `pin ls done` lists that state, and `pin ls --json` always returns every ticket. `pin defer ID "why it waits"` parks a ticket and records the reason. `pin stale` lists open tickets with no change of state for too long. `pin reaffirm ID -m "why"` records that one is still wanted and restarts its clock.
 
 ### Machine-readable JSON output
 

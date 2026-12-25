@@ -19,9 +19,12 @@ const stateSeparatorLine = "----------------------------------------"
 // create the ls command
 func newLsCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:               "ls [state]",
-		Short:             "List tasks",
-		Long:              `List tasks, optionally filtering by state, priority, and tags.`,
+		Use:   "ls [state]",
+		Short: "List tasks",
+		Long: "List tasks, optionally filtering by state, priority, and tags.\n\n" +
+			"With no state named, closed tickets (DONE, NOTDO, DUPLICATE and the like) and parked (DEFER)\n" +
+			"ones are left out, and the last lines say how many. `pin ls all` or --all lists everything,\n" +
+			"`pin ls done` lists one state, and --json always returns every ticket.",
 		ValidArgsFunction: stateArgCompletion,
 		Run: func(cmd *cobra.Command, args []string) {
 			stateCatalog, err := loadStateCatalog()
@@ -176,6 +179,14 @@ func newLsCmd() *cobra.Command {
 				stateToken = remainingArgs[0]
 			}
 			filterToken := strings.TrimSpace(stateToken)
+			// "pin ls all" is the same as --all, unless the scope has a
+			// state of that name
+			showAll, _ := cmd.Flags().GetBool("all")
+			if strings.EqualFold(filterToken, "all") {
+				if _, isState := stateCatalog.Resolve(filterToken); !isState {
+					filterToken, showAll = "", true
+				}
+			}
 
 			// load tasks and apply filters
 			var tasks []*task.Task
@@ -327,23 +338,33 @@ func newLsCmd() *cobra.Command {
 				tasks = ready
 			}
 
-			// The default view leaves out parked (DEFER) tickets and says
-			// how many, so nothing drops out of sight (pin #9). Naming a
-			// state, --deferred or --json shows them: a program reading
-			// the list needs all of it.
-			parked := 0
-			if showDeferred, _ := cmd.Flags().GetBool("deferred"); filterToken == "" && !showDeferred && !jsonOutput {
+			// The default view leaves out closed and parked (DEFER) tickets
+			// and says how many, so nothing drops out of sight (pin #9,
+			// pin #44). Naming a state, --all or --json shows them: a
+			// program reading the list needs all of it.
+			closed, parked := 0, 0
+			if filterToken == "" && !showAll && !jsonOutput {
+				showDeferred, _ := cmd.Flags().GetBool("deferred")
 				var kept []*task.Task
 				for _, t := range tasks {
-					if stateRole(stateCatalog, t.State) == "DEFER" {
-						parked++
+					switch stateRole(stateCatalog, t.State) {
+					case "DONE", "NOTDO":
+						closed++
 						continue
+					case "DEFER":
+						if !showDeferred {
+							parked++
+							continue
+						}
 					}
 					kept = append(kept, t)
 				}
 				tasks = kept
 			}
-			reportParked := func() {
+			reportHidden := func() {
+				if closed > 0 {
+					fmt.Printf("%d closed not shown (pin ls --all)\n", closed)
+				}
 				if parked > 0 {
 					fmt.Printf("%d deferred not shown (pin ls --deferred)\n", parked)
 				}
@@ -351,7 +372,7 @@ func newLsCmd() *cobra.Command {
 
 			if len(tasks) == 0 {
 				fmt.Println("No matches found.")
-				reportParked()
+				reportHidden()
 				return
 			}
 
@@ -418,7 +439,7 @@ func newLsCmd() *cobra.Command {
 				fmt.Printf("%s\n", stripControl(strings.Join(lineParts, " ")))
 				lastState = displayState
 			}
-			reportParked()
+			reportHidden()
 		},
 	}
 
@@ -446,6 +467,7 @@ func newLsCmd() *cobra.Command {
 	cmd.Flags().Int("page", 1, "1-based page number when using --limit")
 	cmd.Flags().Bool("json", false, "Output as JSON")
 	cmd.Flags().Bool("deferred", false, "Include parked (DEFER) tickets, which the default listing leaves out")
+	cmd.Flags().Bool("all", false, "List every ticket, closed and parked ones included")
 	cmd.Flags().Bool("ready", false, "Show only tasks whose dependencies are all done")
 
 	return cmd

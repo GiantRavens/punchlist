@@ -141,7 +141,7 @@ func TestCommandsWorkOnKeyNamedTasks(t *testing.T) {
 	if regexp.MustCompile(`(?m)^id:`).MatchString(body) {
 		t.Fatalf("a mutation wrote the local number into the shared file:\n%s", body)
 	}
-	if out := cs.pin("alice", "ls"); !lsRow.MatchString(out) || !strings.Contains(out, "1 DONE named by key") {
+	if out := cs.pin("alice", "ls", "all"); !lsRow.MatchString(out) || !strings.Contains(out, "1 DONE named by key") {
 		t.Fatalf("ls should show the local number:\n%s", out)
 	}
 	if out := cs.pin("alice", "search", "note"); !strings.Contains(out, "named by key") {

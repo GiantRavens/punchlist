@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -674,5 +675,39 @@ func TestEveryLockedWriteChecksMinPin(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(root, ".punchlist", "write.lock")); statErr == nil {
 		t.Fatal("a refused write left the lock held")
+	}
+}
+
+// pin #79: a move is not work, so it leaves updated_at alone.
+func TestSharingMovesKeepUpdatedAt(t *testing.T) {
+	cs := newCloneSet(t, "alice")
+	cs.pin("alice", "todo", "an old ticket")
+	const stamp = "updated_at: 2026-09-01T12:00:00Z"
+	old := filepath.Join("tasks", cs.taskFiles("alice")[0])
+	raw := cs.read("alice", old)
+	aged := regexp.MustCompile(`(?m)^updated_at: .*$`).ReplaceAllString(raw, stamp)
+	if aged == raw {
+		t.Fatalf("no updated_at to age:\n%s", raw)
+	}
+	if err := os.WriteFile(filepath.Join(cs.dir("alice"), old), []byte(aged), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, step := range []struct {
+		args []string
+		log  string
+	}{
+		{[]string{"share", "--init"}, "Moved to private (pin share --init)"},
+		{[]string{"share", "1"}, "Shared: moved out of private"},
+		{[]string{"private", "1"}, "Made private: moved out of the shared folder"},
+	} {
+		cs.pin("alice", step.args...)
+		body := cs.read("alice", filepath.Join("tasks", cs.taskFiles("alice")[0]))
+		if !strings.Contains(body, stamp) {
+			t.Errorf("pin %v changed updated_at:\n%s", step.args, body)
+		}
+		if !strings.Contains(body, step.log) {
+			t.Errorf("pin %v did not log the move:\n%s", step.args, body)
+		}
 	}
 }

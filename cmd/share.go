@@ -217,6 +217,8 @@ func listTaskFiles(root string) []string {
 // in one place, never in two.
 //
 // prep, when given, changes the ticket before it is written at its new place.
+// A move is not work, so updated_at stays as it was (pin #79), unless prep
+// changed the state.
 func moveTaskFile(from, to, logMessage string, prep func(*task.Task)) error {
 	if _, err := os.Stat(to); err == nil {
 		return fmt.Errorf("%s already exists", to)
@@ -231,10 +233,14 @@ func moveTaskFile(from, to, logMessage string, prep func(*task.Task)) error {
 	if err != nil {
 		return nil // moved intact; an unparseable ticket is doctor's finding
 	}
+	updated, state := t.UpdatedAt, t.State
 	if prep != nil {
 		prep(t)
 	}
 	addLog(t, logMessage)
+	if t.State == state {
+		t.UpdatedAt = updated
+	}
 	return t.Write(to)
 }
 
