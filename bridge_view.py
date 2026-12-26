@@ -117,7 +117,7 @@ def _shell(title: str, body: str) -> str:
 body{background:#000;color:#d6dae6;font:14px/1.5 "Helvetica Neue",Arial,sans-serif}
 a{color:#f6ef95}.notice{border-left:5px solid #ffce63;background:#111018;padding:7px 12px;margin:8px 0}
 .err{border-left-color:#ce6363;color:#ffb4b4}.muted{color:#777f92}.deck{display:grid;grid-template-columns:minmax(270px,38%) 1fr;gap:14px}
-.tasks,.ticket{background:#0c0c0f;border-left:5px solid #f6ef95;padding:10px 14px}.task{display:block;text-decoration:none;padding:7px;border-bottom:1px solid #20222b;color:#cfd4e2}.task:hover{background:#151722}.task b{color:#f6ef95}.state{color:#ffce63;font-size:11px;text-transform:uppercase}.meta{color:#747d91;font-size:11px}.body{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:#08090c;padding:12px;overflow:auto}.acts{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.acts form{display:flex;gap:7px;align-items:center}.acts input,.acts select,.create input{background:#12141f;color:#d6dae6;border:1px solid #303447;border-radius:5px;padding:6px}.acts button,.create button{background:none;border:0;color:#ffce63;font-weight:700;text-transform:uppercase;cursor:pointer}.create{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.create input[name=title]{min-width:280px;flex:1}.top{display:flex;align-items:center;gap:12px}.top .launch{margin-left:auto;text-decoration:none;text-transform:uppercase;font-weight:700;color:#ce9cce}
+.tasks,.ticket{background:#0c0c0f;border-left:5px solid #f6ef95;padding:10px 14px}.task{display:block;text-decoration:none;padding:7px;border-bottom:1px solid #20222b;color:#cfd4e2}.task:hover{background:#151722}.task b{color:#f6ef95}.state{color:#ffce63;font-size:11px;text-transform:uppercase}.meta{color:#747d91;font-size:11px}.body{white-space:pre-wrap;font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;background:#08090c;padding:12px;overflow:auto}.acts{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.acts form{display:flex;gap:7px;align-items:center}.acts input,.acts select,.create input{background:#12141f;color:#d6dae6;border:1px solid #303447;border-radius:5px;padding:6px}.acts button,.create button{background:none;border:0;color:#ffce63;font-weight:700;text-transform:uppercase;cursor:pointer}.create{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.create input[name=title]{min-width:280px;flex:1}.accept{margin:10px 0}.accept h3{margin:0 0 4px;font-size:12px;text-transform:uppercase;color:#ffce63}.accept form,.accept .item{display:flex;gap:8px;align-items:baseline;padding:4px 0}.accept button{background:none;border:0;color:#ffce63;font:14px ui-monospace,Menlo,monospace;cursor:pointer;min-width:34px}.accept .done{color:#777f92}.top{display:flex;align-items:center;gap:12px}.top .launch{margin-left:auto;text-decoration:none;text-transform:uppercase;font-weight:700;color:#ce9cce}
 @media(max-width:760px){.deck{grid-template-columns:1fr}}
 """
     return (f"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -189,11 +189,37 @@ def render_ticket(ctx: dict, task_id: int, states: list[str] | None = None) -> s
                     f'<input name=priority type=number min=0 max=10 value="{int(task.get("priority") or 0)}"><button>set priority</button></form></div>'
                     f'<form class=create method=post action=/punchlists/action>{common}<input type=hidden name=do value=note>'
                     f'<input name=note required placeholder="add a review note"><button>comment</button></form>')
+    acceptance = _acceptance_block(ctx, task_id, task.get("acceptance") or [])
     tags = ", ".join(task.get("tags") or [])
     return (f'<div class=ticket><span class=state>{e(str(task.get("state", "")))}</span>'
             f'<h2>#{task_id} {e(str(task.get("title", "")))}</h2>'
-            f'<div class=meta>priority {int(task.get("priority") or 0)} · {e(tags)}</div>{controls}'
+            f'<div class=meta>priority {int(task.get("priority") or 0)} · {e(tags)}</div>{controls}{acceptance}'
             f'<div class=body>{e(str(task.get("body", "")))}</div></div>')
+
+
+def _acceptance_block(ctx: dict, task_id: int, items: list[dict]) -> str:
+    """The ticket's criteria with a box per line. Each box says which way it
+    should go, so a second submit of the same page does not undo the first."""
+    if not items:
+        return ""
+    e = html.escape
+    rows = []
+    for item in items:
+        index, checked = int(item.get("index") or 0), bool(item.get("checked"))
+        mark = "[x]" if checked else "[ ]"
+        text = f'<span{" class=done" if checked else ""}>{e(str(item.get("text", "")))}</span>'
+        if not WRITE_ENABLED:
+            rows.append(f'<div class=item>{mark} {text}</div>')
+            continue
+        rows.append(
+            f'<form method=post action=/punchlists/action><input type=hidden name=csrf value="{CSRF_TOKEN}">'
+            f'<input type=hidden name=context value="{e(ctx["id"])}"><input type=hidden name=id value="{task_id}">'
+            f'<input type=hidden name=do value=check><input type=hidden name=index value="{index}">'
+            f'<input type=hidden name=want value="{"unchecked" if checked else "checked"}">'
+            f'<input type=hidden name=text value="{e(str(item.get("text", "")))}">'
+            f'<button title="{"untick" if checked else "tick"}">{mark}</button>{text}</form>')
+    met = sum(1 for item in items if item.get("checked"))
+    return f'<div class=accept><h3>Acceptance {met}/{len(items)}</h3>{"".join(rows)}</div>'
 
 
 def mutate(form: dict[str, str]) -> tuple[str, str]:
@@ -235,6 +261,18 @@ def mutate(form: dict[str, str]) -> tuple[str, str]:
             raise ValueError("note is required")
         # a note that opens with a dash would be read as a flag
         _run(ctx, ["note", *(["--"] if note.startswith("-") else []), str(task_id), note])
+    elif action == "check":
+        index = int(form.get("index") or 0)
+        want = form.get("want", "")
+        if want not in {"checked", "unchecked"}:
+            raise ValueError("invalid check request")
+        current = _json(ctx, ["show", "--json", str(task_id)])
+        item = next((a for a in current.get("acceptance") or [] if a.get("index") == index), None)
+        # the page may be old: criteria can be edited or reordered under it
+        if item is None or item.get("text") != form.get("text", ""):
+            raise ValueError("the criteria changed since this page was loaded; nothing was ticked")
+        if bool(item.get("checked")) != (want == "checked"):
+            _run(ctx, ["check", str(task_id), str(index)])
     elif action == "priority":
         _run(ctx, ["pri", str(task_id), str(int(form.get("priority") or 0))])
     elif action == "state":

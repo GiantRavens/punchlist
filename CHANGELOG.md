@@ -3,6 +3,8 @@
 ## 1.6.0 (unreleased)
 When a command given `--json` fails, it now prints a small JSON error on stdout, such as `{"error": {"code": "not_found", "message": "..."}}`, so a script or an agent can tell "no such ticket" from "try again" without reading English. The sentence on stderr and the exit status are unchanged. The codes are `usage`, `no_project`, `not_found`, `ambiguous`, `conflict`, `busy` and `error`. Try it: `pin show --json 9999`. (pin #25)
 
+In the web board that ships with pin, a ticket's acceptance criteria now show as their own list with a count, and you can tick or untick each one there. Before, you could only read them in the ticket text. If the criteria were edited after you loaded the page, nothing is ticked and the board says so. (pin #76)
+
 ## 1.5.0
 This version keeps the ticket list short as a project ages. `pin ls` now shows open tickets and says how many closed and deferred ones it left out, so run `pin ls all` to see everything. A new command, `pin stale`, lists tickets that have sat too long, `pin reaffirm` records that one is still wanted, and `pin resolve --sync` repairs the conflict copies that Syncthing leaves.
 
