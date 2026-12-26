@@ -26,6 +26,9 @@ type Lock struct {
 	path string
 }
 
+// ErrBusy is returned when the lock stayed held past the timeout.
+var ErrBusy = errors.New("punchlist is busy")
+
 // Acquire waits briefly for the scope's writer and safely reaps abandoned
 // leases. root must be the directory containing .punchlist.
 func Acquire(root string, timeout time.Duration) (*Lock, error) {
@@ -52,7 +55,7 @@ func Acquire(root string, timeout time.Duration) (*Lock, error) {
 			}
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("punchlist is busy: timed out waiting for %s", path)
+			return nil, fmt.Errorf("%w: timed out waiting for %s", ErrBusy, path)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}

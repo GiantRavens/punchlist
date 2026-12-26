@@ -146,6 +146,7 @@ func marshalTaskShow(t *task.Task, acceptance []AcceptanceItem) error {
 
 // writeJSON marshals v to stdout with indentation
 func writeJSON(v interface{}) error {
+	jsonWritten = true
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetIndent("", "  ")
 	if err := encoder.Encode(v); err != nil {

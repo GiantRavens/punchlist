@@ -194,6 +194,14 @@ pin next --json | jq '.task.id'         # the one to work on now (see below)
 
 `pin ls --json` returns a task array without body. `pin show --json` includes the full body, metadata, and acceptance criteria.
 
+A failed `--json` command still exits non-zero and still explains itself on stderr. It also prints one JSON object on stdout, so a script can branch on the code instead of reading the sentence:
+
+```json
+{"error": {"code": "not_found", "message": "Error finding task: task with ID 99 not found"}}
+```
+
+The codes are `usage` (the command line was refused), `no_project`, `not_found`, `ambiguous`, `conflict` (a sync conflict copy is beside the task), `busy` (another `pin` holds the write lock, so try again) and `error` for anything else. `pin doctor --json` and `pin mergeable --json` still exit 1 with their normal answer when they find something.
+
 ### What to work on — pin next
 
 `pin next` picks the single best ticket to work on and says what decided it, so the policy is the tool's and not each script's.

@@ -311,7 +311,7 @@ func resolveKeyToken(token string, allowPrefix bool) (int, error) {
 	case len(exact) > 1:
 		return 0, fmt.Errorf("%w: key %q is held by %d tasks: %s; `pin doctor` reports duplicate_key, and the task that arrived later must take a new key", errAmbiguousKey, token, len(exact), describeKeyed(exact))
 	case len(prefixHits) == 0:
-		return 0, fmt.Errorf("invalid task ID: %s", token)
+		return 0, codedError{codeNotFound, fmt.Errorf("invalid task ID: %s", token)}
 	case !allowPrefix:
 		return 0, fmt.Errorf("%w: %q matches %s; this command needs the full key or the number", errKeyPrefix, token, describeKeyed(prefixHits))
 	case len(prefixHits) == 1:

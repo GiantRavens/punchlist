@@ -14,7 +14,11 @@ import (
 
 var commandWriteLock *projectlock.Lock
 
+// commandStarted says cobra accepted the command line and reached the pre-run
+var commandStarted bool
+
 func acquireCommandWriteLock(cmd *cobra.Command, args []string) error {
+	commandStarted = true
 	if !mutatesPunchlist(cmd) || commandWriteLock != nil {
 		return nil
 	}

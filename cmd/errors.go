@@ -21,13 +21,23 @@ var exitCode int
 func failf(format string, args ...any) {
 	// an error often quotes the argument it rejects, and the argument may be
 	// the credential someone just pasted: what the scan flags is masked
-	fmt.Fprint(os.Stderr, redactSecrets(fmt.Sprintf(format, args...)))
+	message := redactSecrets(fmt.Sprintf(format, args...))
+	fmt.Fprint(os.Stderr, message)
 	exitCode = 1
+	code := codeError
+	for _, a := range args {
+		if err, ok := a.(error); ok {
+			code = errorCode(err)
+			break
+		}
+	}
+	recordFailure(code, message)
 }
 
 // exitIfFailed terminates the process non-zero if any failf fired.
 func exitIfFailed() {
 	if exitCode != 0 {
+		writeErrorEnvelope(os.Stdout, os.Args[1:])
 		os.Exit(exitCode)
 	}
 }
@@ -38,6 +48,7 @@ func printNotPunchlistError(err error) bool {
 	}
 	if errors.Is(err, config.ErrPunchlistNotFound) {
 		failf("%s\n", notPunchlistHint())
+		failureCode = codeNoProject
 		return true
 	}
 	return false

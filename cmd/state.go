@@ -63,7 +63,7 @@ func syncConflicts(path string) []string {
 }
 
 func conflictError(id int, conflicts []string) error {
-	return fmt.Errorf("task %d has a Syncthing conflict copy, so a concurrent write lost data: %s. Do not repair it from several sessions at once; one session runs `pin resolve --sync %d`, which merges the copy back and sets it aside (pin #75)", id, strings.Join(conflicts, ", "), id)
+	return codedError{codeConflict, fmt.Errorf("task %d has a Syncthing conflict copy, so a concurrent write lost data: %s. Do not repair it from several sessions at once; one session runs `pin resolve --sync %d`, which merges the copy back and sets it aside (pin #75)", id, strings.Join(conflicts, ", "), id)}
 }
 
 func findTaskFileUnguarded(id int) (string, error) {
@@ -117,14 +117,14 @@ func findTaskFileUnguarded(id int) (string, error) {
 			// A numbered file arrived (from a branch older than this scope's
 			// switch to local numbers) holding a number this checkout had
 			// already given out. Neither is guessed.
-			return "", fmt.Errorf("task ID %d is ambiguous: it is this checkout's number for a key-named task and also the shared number of %s; repair with `pin renumber --collisions`, which gives the numbered file a key", id, strings.Join(matches, ", "))
+			return "", codedError{codeAmbiguous, fmt.Errorf("task ID %d is ambiguous: it is this checkout's number for a key-named task and also the shared number of %s; repair with `pin renumber --collisions`, which gives the numbered file a key", id, strings.Join(matches, ", "))}
 		}
 		return localPath, localErr
 	}
 
 	switch len(matches) {
 	case 0:
-		return "", fmt.Errorf("task with ID %d not found", id)
+		return "", fmt.Errorf("task with ID %d %w", id, errTaskNotFound)
 	case 1:
 		return matches[0], nil
 	default:
@@ -140,7 +140,7 @@ func findTaskFileUnguarded(id int) (string, error) {
 			}
 		}
 		// nothing enforces id uniqueness across subfolders; refuse to guess
-		return "", fmt.Errorf("task ID %d is ambiguous (%d files): %s; repair with `pin renumber --collisions`", id, len(matches), strings.Join(matches, ", "))
+		return "", codedError{codeAmbiguous, fmt.Errorf("task ID %d is ambiguous (%d files): %s; repair with `pin renumber --collisions`", id, len(matches), strings.Join(matches, ", "))}
 	}
 }
 

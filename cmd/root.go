@@ -162,8 +162,7 @@ func Execute() {
 			if ids, err := parseTaskIDs(args[1:]); err == nil {
 				stateCatalog, err := loadStateCatalog()
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error loading state config: %v\n", err)
-					os.Exit(1)
+					die(codeError, fmt.Sprintf("Error loading state config: %v\n", err))
 				}
 				// pin#42: `pin <word> <ids>` is a state change ONLY when <word> is a KNOWN
 				// state token. An unknown word (e.g. `pin get 486`) must NOT be minted into
@@ -171,14 +170,12 @@ func Execute() {
 				// "GET" state. Refuse loudly and suggest the likely intent instead.
 				canonical, known := stateCatalog.Resolve(args[0])
 				if !known {
-					fmt.Fprint(os.Stderr, unknownStateMessage(args[0], args[1:], stateCatalog))
-					os.Exit(1)
+					die(codeUsage, unknownStateMessage(args[0], args[1:], stateCatalog))
 				}
 				newState := task.State(canonical)
 				rootDir, err := config.FindPunchlistRoot()
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "Error resolving punchlist scope: %v\n", err)
-					os.Exit(1)
+					die(errorCode(err), fmt.Sprintf("Error resolving punchlist scope: %v\n", err))
 				}
 				// closing through a scope's own spelling (`pin Notdo 3`) keeps the
 				// rule `pin notdo` keeps: a not-done close says why (review
@@ -189,16 +186,14 @@ func Execute() {
 					if newState != task.StateNotDo {
 						hint = fmt.Sprintf("pin set ID --state %s --as REASON (one ticket at a time)", newState)
 					}
-					fmt.Fprintf(os.Stderr, "Say why it is not being done: %s, where REASON is one of %s\n",
-						hint, strings.Join(task.ResolutionsFor(false), ", "))
-					os.Exit(1)
+					die(codeUsage, fmt.Sprintf("Say why it is not being done: %s, where REASON is one of %s\n",
+						hint, strings.Join(task.ResolutionsFor(false), ", ")))
 				}
 				if err := withProjectWriteLock(rootDir, func() error {
 					updateTaskState(ids, newState)
 					return nil
 				}); err != nil {
-					fmt.Fprintf(os.Stderr, "Error updating tasks: %v\n", err)
-					os.Exit(1)
+					die(errorCode(err), fmt.Sprintf("Error updating tasks: %v\n", err))
 				}
 				exitIfFailed()
 				return
@@ -219,20 +214,21 @@ func Execute() {
 			// a state named alone is a create with its title missing
 			if catalog, err := loadStateCatalog(); err == nil {
 				if _, isState := catalog.Resolve(args[0]); isState {
-					fmt.Fprintf(os.Stderr, "missing title: pin %s \"what needs doing\"\n", args[0])
-					os.Exit(1)
+					die(codeUsage, fmt.Sprintf("missing title: pin %s \"what needs doing\"\n", args[0]))
 				}
 			}
-			fmt.Fprint(os.Stderr, bareWordMessage(root, args[0]))
-			os.Exit(1)
+			die(codeUsage, bareWordMessage(root, args[0]))
 		}
 		// treat bare args as task creation
 		if err := createTaskFromArgs(args); err != nil {
 			if printNotPunchlistError(err) {
-				os.Exit(1)
+				exitIfFailed()
 			}
-			fmt.Fprintf(os.Stderr, "Whoops. There was an error while executing your CLI '%s'", err)
-			os.Exit(1)
+			code := errorCode(err)
+			if code == codeError {
+				code = codeUsage // the words could not be read as a new task
+			}
+			die(code, fmt.Sprintf("Whoops. There was an error while executing your CLI '%s'", err))
 		}
 		exitIfFailed()
 		return
@@ -245,10 +241,14 @@ func Execute() {
 		// later write would time out on it
 		releaseCommandWriteLock(nil, nil)
 		if printNotPunchlistError(err) {
-			os.Exit(1)
+			exitIfFailed()
 		}
-		fmt.Fprintln(os.Stderr, redactSecrets(fmt.Sprintf("Error: %v", err)))
-		os.Exit(1)
+		// cobra refuses a bad flag or argument count before the pre-run
+		code := errorCode(err)
+		if !commandStarted && code == codeError {
+			code = codeUsage
+		}
+		die(code, fmt.Sprintf("Error: %v\n", err))
 	}
 	// error paths inside Run funcs record failure via failf instead of
 	// exiting mid-command (the write lock releases in PersistentPostRun);
