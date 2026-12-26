@@ -5,6 +5,8 @@ When a command given `--json` fails, it now prints a small JSON error on stdout,
 
 In the web board that ships with pin, a ticket's acceptance criteria now show as their own list with a count, and you can tick or untick each one there. Before, you could only read them in the ticket text. If the criteria were edited after you loaded the page, nothing is ticked and the board says so. (pin #76)
 
+`pin browse` now shows the list of tickets beside the one you are reading, so you can see the shape of the backlog and where you are in it. This happens on terminals 100 columns or wider; press `o` to hide the list. If your config used `o` as a state hotkey, give that state another letter. (pin #26)
+
 ## 1.5.0
 This version keeps the ticket list short as a project ages. `pin ls` now shows open tickets and says how many closed and deferred ones it left out, so run `pin ls all` to see everything. A new command, `pin stale`, lists tickets that have sat too long, `pin reaffirm` records that one is still wanted, and `pin resolve --sync` repairs the conflict copies that Syncthing leaves.
 

@@ -280,7 +280,7 @@ pin browse
 pin browse todo
 ```
 
-`pin browse` opens a keyboard-driven TUI viewer with vim-respecting keys:
+`pin browse` opens a keyboard-driven TUI viewer with vim-respecting keys. On a terminal 100 columns or wider, the task list sits beside the task you are reading, with your place in it (`4 of 31`); `o` hides it, and narrower terminals show one task at a time.
 
 | Key | Action |
 |---|---|
@@ -289,6 +289,7 @@ pin browse todo
 | `pgup`/`pgdn`, `ctrl+u`/`ctrl+d`, `home`/`end` | page / jump within body |
 | `tab` / `shift+tab` | jump to the head of the next / previous state group |
 | `gg` / `G` | first / last task |
+| `o` | hide or show the task list |
 | `/` | filter tasks (title, state, tags, body); `esc` clears |
 | state hotkeys (`t`,`s`,`b`,`z`,`x`,`d`, and any a scope adds) | set state and advance — uppercase also works (`B` = blocked) |
 | `n` | create a new task — input accepts the pin grammar (`fix the thing pri:1 tags:{x}`, leading state token ok) |

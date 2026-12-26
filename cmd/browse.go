@@ -37,7 +37,7 @@ var browseNavKeys = map[string]struct{}{
 	"h": {}, "j": {}, "k": {}, "l": {},
 	"g": {}, "G": {}, "J": {}, "K": {},
 	"n": {}, "N": {}, "e": {}, "q": {},
-	"/": {}, "tab": {}, "shift+tab": {}, " ": {}, "esc": {},
+	"/": {}, "o": {}, "tab": {}, "shift+tab": {}, " ": {}, "esc": {},
 	"0": {}, "1": {}, "2": {}, "3": {}, "4": {},
 	"5": {}, "6": {}, "7": {}, "8": {}, "9": {},
 }
@@ -74,6 +74,7 @@ type model struct {
 	stateHotkeys  map[string]string
 	stateHelpLine string
 	pendingG      bool
+	listHidden    bool // the list pane was turned off with o
 }
 
 func initialModel(tasks []*task.Task, catalog *config.StateCatalog, root string) model {
@@ -212,6 +213,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.filter != "" {
 					m.clearFilter()
 				}
+			case "o":
+				m.listHidden = !m.listHidden
+				m.contentScroll = 0
 			case "n":
 				m.mode = modeNew
 				m.textinput.Placeholder = "New task title (pin grammar ok: pri:1 tags:{x})..."
@@ -508,15 +512,15 @@ func (m model) maxContentScroll() int {
 		return 0
 	}
 	currentTask := m.tasks[m.cursor]
-	contentWidth := browseContentWidth(m.width, m.margin)
+	_, contentWidth := m.paneWidths()
 	mainContent := renderBrowseContent(currentTask, contentWidth, m.stateCatalog)
 	helpHeight := lipgloss.Height(m.wrapHelp(m.browseHelpText()))
 	fullContentHeight := lipgloss.Height(mainContent)
 	topPad := browseTopPadding(m.height, fullContentHeight, helpHeight)
-	viewportHeight := m.height - topPad - helpHeight
-	if viewportHeight < 1 {
-		viewportHeight = 1
+	if m.split() {
+		topPad = 0
 	}
+	viewportHeight := m.bodyHeight(topPad, helpHeight)
 	_, _, maxScroll := scrollBrowseContent(mainContent, viewportHeight, 0)
 	return maxScroll
 }
@@ -786,7 +790,7 @@ func (m model) View() string {
 	var help string
 
 	currentTask := m.tasks[m.cursor]
-	contentWidth := browseContentWidth(m.width, m.margin)
+	listWidth, contentWidth := m.paneWidths()
 	mainContent = renderBrowseContent(currentTask, contentWidth, m.stateCatalog)
 	debugEnabled := browseDebugEnabled()
 
@@ -824,11 +828,14 @@ func (m model) View() string {
 	helpHeight := lipgloss.Height(help)
 	fullContentHeight := lipgloss.Height(mainContent)
 	topPad := browseTopPadding(m.height, fullContentHeight, helpHeight)
-	viewportHeight := m.height - topPad - helpHeight
-	if viewportHeight < 1 {
-		viewportHeight = 1
+	if m.split() {
+		topPad = 0
 	}
+	viewportHeight := m.bodyHeight(topPad, helpHeight)
 	mainContent, _, _ = scrollBrowseContent(mainContent, viewportHeight, m.contentScroll)
+	if m.split() {
+		mainContent = joinPanes(m.browseList(listWidth, viewportHeight), mainContent, listWidth, viewportHeight)
+	}
 	contentHeight := lipgloss.Height(mainContent)
 	spacerHeight := m.height - topPad - contentHeight - helpHeight
 	if spacerHeight < 0 {
@@ -847,7 +854,17 @@ func (m model) View() string {
 	if topSpacer != "" {
 		view = topSpacer + view
 	}
-	return applyLeftMargin(view, m.margin)
+	return applyLeftMargin(view, m.viewMargin())
+}
+
+// bodyHeight is the lines left for the task above the footer. The split pads
+// to the full body, so it keeps one line between the panes and the footer.
+func (m model) bodyHeight(topPad, helpHeight int) int {
+	height := m.height - topPad - helpHeight
+	if m.split() {
+		height--
+	}
+	return max(height, 1)
 }
 
 // wrapHelp wraps footer text to the content width so its logical line count
@@ -857,7 +874,7 @@ func (m model) wrapHelp(help string) string {
 	if browsePlainEnabled() || browseNoWrapEnabled() {
 		return help
 	}
-	return wrapBrowseText(help, browseContentWidth(m.width, m.margin))
+	return wrapBrowseText(help, browseContentWidth(m.width, m.viewMargin()))
 }
 
 func (m model) browseHelpText() string {
@@ -873,7 +890,7 @@ func (m model) browseHelpText() string {
 		filterHint += fmt.Sprintf("filter:%q  esc:clear\n", m.filter)
 	}
 	return filterHint +
-		"h/l: prev/next task  j/k: scroll  tab: next group  /: filter\n" +
+		"h/l: prev/next task  j/k: scroll  tab: next group  /: filter  o: list\n" +
 		stateHelp +
 		"n:new  N:note  e:edit  1-0:pri  q:quit"
 }
@@ -882,7 +899,7 @@ func newBrowseCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "browse [state]",
 		Short:             "Browse tasks in an interactive viewer",
-		Long:              "Browse tasks one by one in an interactive full-screen viewer. Keys: h/l (or \u2190/\u2192) to move between tasks, j/k (or \u2191/\u2193) to scroll, tab/shift+tab to jump between state groups, gg/G to jump to first/last task, / to filter, state hotkeys to update state and advance, n to create a task, N to add a note, e to edit, q to quit.",
+		Long:              "Browse tasks in an interactive full-screen viewer. On a terminal 100 columns or wider the task list sits beside the task; o hides it. Keys: h/l (or \u2190/\u2192) to move between tasks, j/k (or \u2191/\u2193) to scroll, tab/shift+tab to jump between state groups, gg/G to jump to first/last task, / to filter, state hotkeys to update state and advance, n to create a task, N to add a note, e to edit, q to quit.",
 		ValidArgsFunction: stateArgCompletion,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			stateCatalog, err := loadStateCatalog()
