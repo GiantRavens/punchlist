@@ -1,6 +1,8 @@
 # Changelog
 
 ## 1.6.0 (unreleased)
+This version shows more of the backlog and gives scripts clearer failures. `pin browse` puts the ticket list beside the ticket you are reading, a failed `--json` command now says why in a form a program can read, and the web board lets you tick off acceptance criteria.
+
 When a command given `--json` fails, it now prints a small JSON error on stdout, such as `{"error": {"code": "not_found", "message": "..."}}`, so a script or an agent can tell "no such ticket" from "try again" without reading English. The sentence on stderr and the exit status are unchanged. The codes are `usage`, `no_project`, `not_found`, `ambiguous`, `conflict`, `busy` and `error`. Try it: `pin show --json 9999`. (pin #25)
 
 In the web board that ships with pin, a ticket's acceptance criteria now show as their own list with a count, and you can tick or untick each one there. Before, you could only read them in the ticket text. If the criteria were edited after you loaded the page, nothing is ticked and the board says so. (pin #76)

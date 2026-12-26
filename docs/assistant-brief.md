@@ -154,6 +154,12 @@ pin show --json <id>           # full task including body, meta, acceptance
 pin search --json <query>      # search results
 ```
 
+A failed `--json` command exits non-zero and prints one object on stdout. Branch on the code, not the message:
+```json
+{"error": {"code": "not_found", "message": "Error finding task: task with ID 99 not found"}}
+```
+Codes: `usage`, `no_project`, `not_found`, `ambiguous`, `conflict` (a sync conflict copy beside the task), `busy` (retry) and `error`.
+
 The `acceptance` array in `pin show --json`:
 ```json
 [
